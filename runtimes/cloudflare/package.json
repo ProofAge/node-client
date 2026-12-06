@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "A Worker without nodejs_compat that runs the runtime scenario (see runtimes/run.sh).",
+  "dependencies": {
+    "@proofage/node": "file:../proofage-node.tgz"
+  },
+  "devDependencies": {
+    "wrangler": "4.165.0"
+  }
+}

@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { constantTimeEqual, hmacSha256Hex } from './crypto.js';
 import { WebhookVerificationError, type WebhookVerificationErrorCode } from './errors.js';
 import type { WebhookPayload } from './types.js';
 
@@ -32,16 +32,11 @@ function throwErr(code: WebhookVerificationErrorCode, message: string, status = 
 }
 
 function generateExpectedSignature(payload: string, timestamp: number, secretKey: string): string {
-  return createHmac('sha256', secretKey)
-    .update(`${timestamp}.${payload}`, 'utf8')
-    .digest('hex');
+  return hmacSha256Hex(secretKey, `${timestamp}.${payload}`);
 }
 
 function signaturesMatch(signature: string, expected: string): boolean {
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-
-  return sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
+  return constantTimeEqual(signature, expected);
 }
 
 function canonicalizeJsonPayload(payload: string): string | null {
@@ -204,5 +199,5 @@ export function webhookHandler(
 export function generateWebhookSignature(payload: Record<string, unknown>, secret: string, timestamp: number): string {
   const jsonPayload = JSON.stringify(payload);
   const signaturePayload = `${timestamp}.${jsonPayload}`;
-  return createHmac('sha256', secret).update(signaturePayload, 'utf8').digest('hex');
+  return hmacSha256Hex(secret, signaturePayload);
 }

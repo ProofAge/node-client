@@ -35,11 +35,24 @@ does not ship (see `files` in package.json), so maintainer notes belong here.
 middleware. Refresh it by copying when that file changes; never edit it by hand. A signing
 change here that breaks a vector breaks real requests.
 
-## Deno
+## Runtimes
 
-Deno 2 (and Supabase Edge Functions, which import `npm:@proofage/node`) is a supported runtime.
-CI's `deno` job runs `scripts/deno-smoke.sh`: it packs the package and runs `deno/smoke.ts`
-against the tarball. Keep the SDK to what Deno's Node compatibility provides (`node:crypto`,
-`Buffer`, `process.env`, global `fetch`); anything else fails that job. Without a local Deno, run
-the smoke test in Docker after building, packing and installing the tarball into `deno/`:
-`docker run --rm -v "$PWD":/repo -w /repo/deno denoland/deno:2.1.4 run --allow-net=127.0.0.1 --allow-env --allow-read smoke.ts`.
+The package runs with no flags on Node 22+, Deno 2 (Supabase Edge Functions), Bun, Cloudflare
+Workers (without `nodejs_compat`) and Vercel's Edge runtime (Edge routes and Next.js
+middleware). The main entry therefore imports nothing from `node:` and never touches `Buffer`:
+SHA-256/HMAC come from `@noble/hashes` (bundled into dist by tsup, see `src/crypto.ts`), UUIDs
+and fetch from the web globals. The one Node built-in use, `downloadMediaTo()`, loads `node:fs`
+through a variable specifier so bundlers leave it alone. Keep signing synchronous: an async
+`verifyWebhookSignature()` that a caller forgets to await would accept every webhook.
+
+`runtimes/run.sh <node|deno|bun|cloudflare|next ...>` packs the package and runs one scenario
+(`runtimes/shared/scenario.mjs`: HMAC vectors, create, list, get, workspace, multipart upload,
+download, env keys, wrong-secret refusal, webhooks) on each target against
+`runtimes/stand-in.mjs`, which re-checks every signature with node:crypto, not the SDK. CI runs
+every target. Without a local Deno or Bun, put shims on PATH that run the official images:
+`docker run --rm --network host -v "$PWD":"$PWD" -w "$PWD" denoland/deno:2.1.4 deno "$@"` (and
+`oven/bun`).
+
+The same targets run against the real API with a test workspace's keys (`?live=1` on the
+Worker and the Next.js routes, `main.mjs live` for the CLI): that is how a deploy to Workers,
+Vercel or Supabase is checked by hand.

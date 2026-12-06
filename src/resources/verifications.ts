@@ -1,4 +1,5 @@
 import { newIdempotencyKey } from '../hmac.js';
+import { ProofAgeError } from '../errors.js';
 import type { ProofAgeClient } from '../client.js';
 import type {
   AcceptConsentPayload,
@@ -16,6 +17,24 @@ import type {
   VerificationDocument,
   VerificationList,
 } from '../types.js';
+
+/**
+ * Loads a Node built-in only when it is called for. The specifier is a variable so that bundlers
+ * (esbuild in Wrangler, webpack in Next.js) leave it alone: the package then builds for Cloudflare
+ * Workers and Vercel's Edge runtime, where these modules do not exist.
+ */
+async function importNodeModule<T>(specifier: string): Promise<T> {
+  try {
+    return (await import(/* webpackIgnore: true */ /* @vite-ignore */ specifier)) as T;
+  } catch (cause) {
+    throw new ProofAgeError(
+      `downloadMediaTo() needs ${specifier}, which this runtime lacks (it works on Node, Deno and Bun). ` +
+        'Use downloadMedia() and handle the stream instead.',
+      0,
+      { cause },
+    );
+  }
+}
 
 export class VerificationResource {
   constructor(
@@ -93,7 +112,7 @@ export class VerificationResource {
       throw new TypeError('Verification ID is required');
     }
     const { file, filename = 'upload.bin', ...fields } = data;
-    const buffer = Buffer.isBuffer(file) ? file : Buffer.from(file);
+    const buffer = file instanceof Uint8Array ? file : new Uint8Array(file);
     const res = await this.client.makeRequest(
       'POST',
       `verifications/${this.verificationId}/media`,
@@ -152,10 +171,10 @@ export class VerificationResource {
    * Returns the path written to.
    */
   async downloadMediaTo(mediaId: string, path: string): Promise<string> {
+    const { createWriteStream } = await importNodeModule<typeof import('node:fs')>('node:fs');
+    const { Readable } = await importNodeModule<typeof import('node:stream')>('node:stream');
+    const { pipeline } = await importNodeModule<typeof import('node:stream/promises')>('node:stream/promises');
     const body = await this.downloadMedia(mediaId);
-    const { createWriteStream } = await import('node:fs');
-    const { Readable } = await import('node:stream');
-    const { pipeline } = await import('node:stream/promises');
 
     await pipeline(Readable.fromWeb(body as never), createWriteStream(path));
 

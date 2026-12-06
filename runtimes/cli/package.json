@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Runs the runtime scenario under Node, Deno and Bun (see runtimes/run.sh).",
+  "dependencies": {
+    "@proofage/node": "file:../proofage-node.tgz"
+  }
+}

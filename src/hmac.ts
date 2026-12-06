@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { hmacSha256Hex, randomUuid, sha256HexOf } from './crypto.js';
 
 /**
  * Serialize request body for signing. Matches Laravel `json_encode($data)` for plain objects (ASCII payloads).
@@ -38,7 +38,7 @@ export function generateHmacSignature(
   const m = method.toUpperCase();
   const path = buildApiPath(version, endpoint);
   const canonicalRequest = `${timestampPrefix(timestamp)}${m}${path}${rawBody}`;
-  return createHmac('sha256', secretKey).update(canonicalRequest, 'utf8').digest('hex');
+  return hmacSha256Hex(secretKey, canonicalRequest);
 }
 
 /**
@@ -119,7 +119,7 @@ export function phpHttpBuildQueryRfc3986(data: Record<string, unknown>): string 
       });
       return;
     }
-    if (typeof value === 'object' && !(value instanceof Uint8Array) && !Buffer.isBuffer(value)) {
+    if (typeof value === 'object' && !(value instanceof Uint8Array)) {
       const o = value as Record<string, unknown>;
       for (const k of Object.keys(o).sort()) {
         walk(`${prefix}[${k}]`, o[k]);
@@ -132,7 +132,7 @@ export function phpHttpBuildQueryRfc3986(data: Record<string, unknown>): string 
   const sorted = canonicalizeArrayForQuery(data);
   for (const k of Object.keys(sorted).sort()) {
     const v = sorted[k];
-    if (v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Uint8Array) && !Buffer.isBuffer(v)) {
+    if (v !== null && typeof v === 'object' && !Array.isArray(v) && !(v instanceof Uint8Array)) {
       walk(`${k}`, v);
     } else if (Array.isArray(v)) {
       walk(`${k}`, v);
@@ -173,8 +173,9 @@ export function withQuery(endpoint: string, params: Record<string, QueryValue> =
   return query === '' ? endpoint : `${endpoint}?${query}`;
 }
 
-export function sha256Hex(buffer: Buffer | Uint8Array): string {
-  return createHash('sha256').update(buffer).digest('hex');
+/** Lowercase hex SHA-256 of the bytes (a Node `Buffer` is a `Uint8Array` and works as is). */
+export function sha256Hex(buffer: Uint8Array): string {
+  return sha256HexOf(buffer);
 }
 
 /**
@@ -188,7 +189,7 @@ export function generateHmacSignatureForFiles(
   version: string,
   endpoint: string,
   formFields: Record<string, unknown>,
-  fileBuffers: Buffer[],
+  fileBuffers: Uint8Array[],
   timestamp?: string | number,
 ): string {
   const m = method.toUpperCase();
@@ -196,10 +197,10 @@ export function generateHmacSignatureForFiles(
   const fieldsString = phpHttpBuildQueryRfc3986(canonicalizeArrayForQuery(formFields));
   const fileHashes = fileBuffers.map((b) => sha256Hex(b)).sort();
   const canonicalRequest = `${timestampPrefix(timestamp)}${m}${path}\n${fieldsString}\n${fileHashes.join(',')}`;
-  return createHmac('sha256', secretKey).update(canonicalRequest, 'utf8').digest('hex');
+  return hmacSha256Hex(secretKey, canonicalRequest);
 }
 
 /** A fresh UUID v4: the `Idempotency-Key` a create call sends when the caller passes none. */
 export function newIdempotencyKey(): string {
-  return randomUUID();
+  return randomUuid();
 }

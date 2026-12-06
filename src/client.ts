@@ -342,7 +342,7 @@ export class ProofAgeClient {
     method: string,
     endpoint: string,
     data: Record<string, unknown> = {},
-    files: Record<string, { buffer: Buffer; filename?: string }> = {},
+    files: Record<string, { buffer: Uint8Array; filename?: string }> = {},
     query: Record<string, QueryValue> = {},
     options: RequestOptions = {},
   ): Promise<{ status: number; json: () => Promise<unknown>; text: () => Promise<string> }> {

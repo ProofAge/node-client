@@ -1,0 +1,5 @@
+# No compatibility_flags on purpose: the SDK must run without nodejs_compat.
+name = "proofage-sdk-runtime-smoke"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true

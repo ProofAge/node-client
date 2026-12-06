@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Next.js routes on the Node and Edge runtimes, plus middleware, running the runtime scenario (see runtimes/run.sh).",
+  "scripts": {
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "@proofage/node": "file:../proofage-node.tgz",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

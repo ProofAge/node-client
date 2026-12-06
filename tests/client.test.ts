@@ -1,4 +1,7 @@
 import { createHmac } from 'node:crypto';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProofAgeClient } from '../src/client.js';
 import { AuthenticationError, ProofAgeError, ValidationError } from '../src/errors.js';
@@ -497,6 +500,15 @@ describe('media download', () => {
 
     await expect(client.verifications().downloadMedia('med_1')).rejects.toThrow('Verification ID is required');
   });
+
+  it('streams the bytes to a file with downloadMediaTo()', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('binary-image-bytes', { status: 200 })));
+    const path = join(mkdtempSync(join(tmpdir(), 'proofage-')), 'selfie.jpg');
+
+    await expect(new ProofAgeClient(baseConfig).verifications('ver_1').downloadMediaTo('med_1', path)).resolves.toBe(path);
+
+    expect(readFileSync(path, 'utf8')).toBe('binary-image-bytes');
+  });
 });
 
 describe('base URL', () => {
@@ -692,6 +704,29 @@ describe('uploadMedia', () => {
     //   hash_hmac('sha256', "1795049078.POST/v1/verifications/ver_123/media\n$q\n".hash('sha256', 'fake-image-bytes'), 'test-secret-key')
     const headers = init.headers as Record<string, string>;
     expect(headers['X-HMAC-Signature']).toBe('67845e46ad34645015ca0304d7a79d6f55a3dca425dd8a3f9be60ac0932f1196');
+  });
+
+  it.each([
+    ['a Uint8Array', () => new TextEncoder().encode('fake-image-bytes')],
+    ['an ArrayBuffer', () => new TextEncoder().encode('fake-image-bytes').buffer],
+  ])('signs %s the same as a Buffer of the same bytes', async (_kind, file) => {
+    const spy = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+
+    await new ProofAgeClient(baseConfig).verifications('ver_123').uploadMedia({
+      type: 'document',
+      side: 'front',
+      document: 'passport',
+      file: file(),
+      filename: 'front.jpg',
+      head_turn_step: 2,
+      device_info: { platform: 'MacIntel', ua: 'Mozilla/5.0 (X11)' },
+      fingerprint: null,
+    });
+
+    const [, init] = fetchCall(spy);
+    expect(await ((init.body as FormData).get('file') as File).text()).toBe('fake-image-bytes');
+    expect((init.headers as Record<string, string>)['X-HMAC-Signature']).toBe('67845e46ad34645015ca0304d7a79d6f55a3dca425dd8a3f9be60ac0932f1196');
   });
 
   it('requires side and document on a document upload at the type level', () => {

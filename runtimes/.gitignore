@@ -1,0 +1,9 @@
+# Made by run.sh from the fixture and the build; never committed.
+shared/vectors.mjs
+*/shared/
+*.tgz
+*/node_modules/
+next/.next/
+next/next-env.d.ts
+cloudflare/.wrangler/
+.stand-in.log

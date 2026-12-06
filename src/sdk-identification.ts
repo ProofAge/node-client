@@ -54,13 +54,39 @@ export function resolveUserAgent(userAgent: string | undefined): string {
 }
 
 /**
- * `ProofAge-Node/<version> (Node <runtime version>)`, or just `ProofAge-Node/<version>` where
- * there is no Node `process` to read the runtime from.
+ * The runtime the SDK runs on, as `<name> <version>` (`Node 24.11.0`, `Deno 2.1.4`, `Bun 1.3.2`,
+ * `Cloudflare-Workers`, `Vercel-Edge`), or undefined when it cannot tell. Deno and Bun also
+ * define a Node-compatible `process.version`, so they are checked first.
+ */
+export function detectRuntime(): string | undefined {
+  const g = globalThis as {
+    Bun?: { version?: unknown };
+    Deno?: { version?: { deno?: unknown } };
+    EdgeRuntime?: unknown;
+    navigator?: { userAgent?: unknown };
+    process?: { version?: unknown; versions?: { node?: unknown } };
+  };
+  if (typeof g.Bun?.version === 'string') {
+    return `Bun ${g.Bun.version}`;
+  }
+  if (typeof g.Deno?.version?.deno === 'string') {
+    return `Deno ${g.Deno.version.deno}`;
+  }
+  if (typeof g.EdgeRuntime === 'string') {
+    return 'Vercel-Edge';
+  }
+  if (g.navigator?.userAgent === 'Cloudflare-Workers') {
+    return 'Cloudflare-Workers';
+  }
+  const node = g.process?.versions?.node ?? (typeof g.process?.version === 'string' ? g.process.version.replace(/^v/, '') : undefined);
+  return typeof node === 'string' && node !== '' ? `Node ${node}` : undefined;
+}
+
+/**
+ * `ProofAge-Node/<version> (<runtime> <runtime version>)`, e.g. `(Node 24.11.0)` or
+ * `(Deno 2.1.4)`, or just `ProofAge-Node/<version>` where the runtime cannot be told.
  */
 export function defaultUserAgent(): string {
-  const runtime =
-    typeof process !== 'undefined' && process && typeof process.version === 'string'
-      ? process.version.replace(/^v/, '')
-      : undefined;
-  return runtime ? `ProofAge-Node/${SDK_VERSION} (Node ${runtime})` : `ProofAge-Node/${SDK_VERSION}`;
+  const runtime = detectRuntime();
+  return runtime ? `ProofAge-Node/${SDK_VERSION} (${runtime})` : `ProofAge-Node/${SDK_VERSION}`;
 }
