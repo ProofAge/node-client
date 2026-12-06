@@ -13,7 +13,7 @@ match the API. A single object is never wrapped in `data`; the list endpoints an
 Every request also identifies the SDK: `X-ProofAge-Sdk: node/<package version>` (wrapper
 packages prepend their own `<name>/<version>` tokens via the `sdkTokens` option, outermost
 first, space-separated; the `node/<version>` token is always last) and `User-Agent:
-ProofAge-Node/<package version> (<runtime> <runtime version>)` (Node, Deno, Bun, Cloudflare-Workers or Vercel-Edge) unless `userAgent` is set. Neither
+ProofAge-Node/<package version> (<runtime> <runtime version>)` (Node, Deno, Supabase-Edge, Bun, Cloudflare-Workers or Vercel-Edge) unless `userAgent` is set. Neither
 header is signed.
 
 `baseUrl` is the API **origin without the version**: `https://api.proofage.net` (the default).

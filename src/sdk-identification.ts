@@ -55,7 +55,7 @@ export function resolveUserAgent(userAgent: string | undefined): string {
 
 /**
  * The runtime the SDK runs on, as `<name> <version>` (`Node 24.11.0`, `Deno 2.1.4`, `Bun 1.3.2`,
- * `Cloudflare-Workers`, `Vercel-Edge`), or undefined when it cannot tell. Deno and Bun also
+ * `Supabase-Edge 1.79.1`, `Cloudflare-Workers`, `Vercel-Edge`), or undefined when it cannot tell. Deno and Bun also
  * define a Node-compatible `process.version`, so they are checked first.
  */
 export function detectRuntime(): string | undefined {
@@ -83,7 +83,13 @@ function readRuntime(): string | undefined {
     return `Bun ${cleanVersion(g.Bun.version)}`.trim();
   }
   if (typeof g.Deno?.version?.deno === 'string') {
-    return `Deno ${cleanVersion(g.Deno.version.deno)}`.trim();
+    // Supabase Edge Runtime reports "supabase-edge-runtime-1.79.1 (compatible with Deno v2.1.4)".
+    const deno = g.Deno.version.deno;
+    const supabase = /supabase-edge-runtime-(\d[\w.+-]*)/i.exec(deno);
+    if (supabase) {
+      return `Supabase-Edge ${cleanVersion(supabase[1]!)}`;
+    }
+    return `Deno ${cleanVersion(deno)}`.trim();
   }
   if (typeof g.EdgeRuntime === 'string') {
     return 'Vercel-Edge';

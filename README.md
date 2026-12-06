@@ -167,7 +167,7 @@ await client.verifications().create({ external_id: 'order-42' }, { idempotencyKe
 ```
 
 **SDK identification.** Every request carries `X-ProofAge-Sdk: node/<package version>` and
-`User-Agent: ProofAge-Node/<package version> (<runtime> <runtime version>)` (`Node`, `Deno`, `Bun`, `Cloudflare-Workers` or `Vercel-Edge`), so ProofAge support can
+`User-Agent: ProofAge-Node/<package version> (<runtime> <runtime version>)` (`Node`, `Deno`, `Supabase-Edge`, `Bun`, `Cloudflare-Workers` or `Vercel-Edge`), so ProofAge support can
 tell which client and version sent it. Neither header is part of the HMAC signature. A package
 that wraps this client names itself with `sdkTokens`, outermost first; the client's own token
 always stays last:

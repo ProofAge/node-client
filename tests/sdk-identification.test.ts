@@ -221,6 +221,11 @@ describe('detectRuntime', () => {
     expect(detectRuntime()).toBe('Deno 2.1.4');
   });
 
+  it('names Supabase Edge Runtime by its own version (its Deno.version.deno, seen on a real deploy)', () => {
+    vi.stubGlobal('Deno', { version: { deno: 'supabase-edge-runtime-1.79.1 (compatible with Deno v2.1.4)' } });
+    expect(detectRuntime()).toBe('Supabase-Edge 1.79.1');
+  });
+
   it('names Vercel Edge and Cloudflare Workers', () => {
     vi.stubGlobal('EdgeRuntime', 'edge-runtime');
     expect(detectRuntime()).toBe('Vercel-Edge');
