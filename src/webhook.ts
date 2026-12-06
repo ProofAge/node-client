@@ -65,10 +65,18 @@ export function verifyWebhookSignature(input: VerifyWebhookSignatureInput): void
 
   const secretKey = input.secretKey ?? envStr('PROOFAGE_SECRET_KEY');
   const apiKey = input.apiKey ?? envStr('PROOFAGE_API_KEY');
-  const tolerance = input.tolerance ?? envInt('PROOFAGE_WEBHOOK_TOLERANCE') ?? 300;
+  const requestedTolerance = input.tolerance ?? envInt('PROOFAGE_WEBHOOK_TOLERANCE') ?? 300;
+  // NaN (e.g. Number(undefined)) would turn the timestamp check off, since `x > NaN` is always
+  // false; a negative value makes no sense. Both fall back to the default. Infinity stays a
+  // deliberate "no limit".
+  const tolerance = !Number.isNaN(requestedTolerance) && requestedTolerance >= 0 ? requestedTolerance : 300;
 
   if (!signature) {
     throwErr('MISSING_SIGNATURE', 'X-HMAC-Signature header is required');
+  }
+  if (typeof signature !== 'string') {
+    // e.g. a header repeated into an array by the framework: refuse it as a bad signature.
+    throwErr('INVALID_SIGNATURE', 'X-HMAC-Signature header is invalid');
   }
   if (timestamp === null || timestamp === undefined || timestamp === '') {
     throwErr('MISSING_TIMESTAMP', 'X-Timestamp header is required');

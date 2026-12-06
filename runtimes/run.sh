@@ -66,7 +66,7 @@ for target in "$@"; do
       ;;
     deno)
       prepare cli
-      (cd "$runtimes/cli" && deno run --allow-net=127.0.0.1 --allow-env --allow-read --no-prompt main.mjs "$base") \
+      (cd "$runtimes/cli" && deno run --allow-net=127.0.0.1 --allow-env --allow-read --allow-write=/tmp --no-prompt main.mjs "$base") \
         | node "$runtimes/check-report.mjs" "Deno" "Deno "
       ;;
     bun)

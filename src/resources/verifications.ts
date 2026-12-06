@@ -1,3 +1,4 @@
+import { toBytes } from '../crypto.js';
 import { newIdempotencyKey } from '../hmac.js';
 import { ProofAgeError } from '../errors.js';
 import type { ProofAgeClient } from '../client.js';
@@ -28,7 +29,8 @@ async function importNodeModule<T>(specifier: string): Promise<T> {
     return (await import(/* webpackIgnore: true */ /* @vite-ignore */ specifier)) as T;
   } catch (cause) {
     throw new ProofAgeError(
-      `downloadMediaTo() needs ${specifier}, which this runtime lacks (it works on Node, Deno and Bun). ` +
+      `downloadMediaTo() could not load ${specifier}: this runtime has no file system (it works on Node, ` +
+        'Deno and Bun), or the environment blocks dynamic import() (some test runners). ' +
         'Use downloadMedia() and handle the stream instead.',
       0,
       { cause },
@@ -112,7 +114,18 @@ export class VerificationResource {
       throw new TypeError('Verification ID is required');
     }
     const { file, filename = 'upload.bin', ...fields } = data;
-    const buffer = file instanceof Uint8Array ? file : new Uint8Array(file);
+    let buffer: Uint8Array;
+    try {
+      if (typeof file === 'string') {
+        throw new TypeError('a string');
+      }
+      buffer = toBytes(file);
+    } catch {
+      throw new TypeError(
+        'uploadMedia() file must be a Uint8Array (a Node Buffer is one) or an ArrayBuffer; ' +
+          'for a Blob or File, pass new Uint8Array(await file.arrayBuffer())',
+      );
+    }
     const res = await this.client.makeRequest(
       'POST',
       `verifications/${this.verificationId}/media`,

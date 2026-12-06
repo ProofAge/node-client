@@ -230,6 +230,19 @@ describe('detectRuntime', () => {
     expect(detectRuntime()).toBe('Cloudflare-Workers');
   });
 
+  it('keeps only version characters a header can carry, and survives a throwing global', () => {
+    vi.stubGlobal('Deno', { version: { deno: '2.1.4\r\nX-Injected: 1 é' } });
+    expect(detectRuntime()).toBe('Deno 2.1.4X-Injected1');
+    vi.unstubAllGlobals();
+
+    vi.stubGlobal('Bun', {
+      get version(): string {
+        throw new Error('boom');
+      },
+    });
+    expect(detectRuntime()).toBeUndefined();
+  });
+
   it('sends the runtime in the default User-Agent', async () => {
     const spy = stubFetch();
     vi.stubGlobal('Deno', { version: { deno: '2.1.4' } });

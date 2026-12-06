@@ -11,17 +11,40 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils.js';
  * `verifyWebhookSignature()` async, and a caller who forgot `await` would accept every webhook.
  */
 
-function toBytes(input: string | Uint8Array): Uint8Array {
-  return typeof input === 'string' ? utf8ToBytes(input) : input;
+/**
+ * Bytes as this realm's Uint8Array. Strings are UTF-8. Any typed array or DataView (a Node
+ * `Buffer`, one from another realm such as a Jest or `vm` context, a Uint16Array) is read as its
+ * underlying bytes, which is what node:crypto did; @noble/hashes itself accepts only Uint8Array.
+ */
+export function toBytes(input: string | ArrayBufferView | ArrayBuffer): Uint8Array {
+  if (typeof input === 'string') {
+    return utf8ToBytes(input);
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  if (isArrayBuffer(input)) {
+    return new Uint8Array(input);
+  }
+  throw new TypeError(`expected a string, a Uint8Array or an ArrayBuffer, got ${describe(input)}`);
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  const tag = Object.prototype.toString.call(value);
+  return tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]';
+}
+
+function describe(value: unknown): string {
+  return value === null ? 'null' : typeof value === 'object' ? Object.prototype.toString.call(value).slice(8, -1) : typeof value;
 }
 
 /** Lowercase hex HMAC-SHA256 of `message` (a string is taken as UTF-8). */
-export function hmacSha256Hex(key: string, message: string | Uint8Array): string {
-  return bytesToHex(hmac(sha256, utf8ToBytes(key), toBytes(message)));
+export function hmacSha256Hex(key: string | ArrayBufferView, message: string | ArrayBufferView): string {
+  return bytesToHex(hmac(sha256, toBytes(key), toBytes(message)));
 }
 
 /** Lowercase hex SHA-256 of `input` (a string is taken as UTF-8). */
-export function sha256HexOf(input: string | Uint8Array): string {
+export function sha256HexOf(input: string | ArrayBufferView | ArrayBuffer): string {
   return bytesToHex(sha256(toBytes(input)));
 }
 
@@ -40,7 +63,18 @@ export function constantTimeEqual(a: string, b: string): boolean {
   return difference === 0;
 }
 
-/** A random UUID v4 from the runtime's Web Crypto (global on Node 19+, Deno, Bun, Workers, Edge). */
+/**
+ * A random UUID v4 from the runtime's Web Crypto (global on Node 19+, Deno, Bun, Workers, Edge).
+ * Test environments such as older jsdom have `getRandomValues` without `randomUUID`.
+ */
 export function randomUuid(): string {
-  return globalThis.crypto.randomUUID();
+  const webCrypto = globalThis.crypto;
+  if (typeof webCrypto?.randomUUID === 'function') {
+    return webCrypto.randomUUID();
+  }
+  const bytes = webCrypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytesToHex(bytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

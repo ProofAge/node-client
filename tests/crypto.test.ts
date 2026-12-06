@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { runInNewContext } from 'node:vm';
+import { describe, expect, it, vi } from 'vitest';
 import { constantTimeEqual, hmacSha256Hex, randomUuid, sha256HexOf } from '../src/crypto.js';
 
 /**
@@ -48,5 +49,44 @@ describe('randomUuid', () => {
     const a = randomUuid();
     expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(randomUuid()).not.toBe(a);
+  });
+});
+
+describe('byte inputs node:crypto accepted', () => {
+  it('reads a Buffer from another realm (Jest, vm) as its bytes', () => {
+    const foreign = runInNewContext('new Uint8Array([104, 105])') as Uint8Array;
+    expect(foreign instanceof Uint8Array).toBe(false);
+    expect(sha256HexOf(foreign)).toBe(createHash('sha256').update('hi').digest('hex'));
+  });
+
+  it('reads any typed array, DataView or ArrayBuffer as its underlying bytes, offsets included', () => {
+    const bytes = new Uint8Array(randomBytes(40));
+    const expected = createHash('sha256').update(bytes.subarray(8, 32)).digest('hex');
+    expect(sha256HexOf(bytes.subarray(8, 32))).toBe(expected);
+    expect(sha256HexOf(new Uint16Array(bytes.buffer, 8, 12))).toBe(expected);
+    expect(sha256HexOf(new DataView(bytes.buffer, 8, 24))).toBe(expected);
+    expect(sha256HexOf(bytes.slice(8, 32).buffer)).toBe(expected);
+  });
+
+  it('takes a byte secret as node:crypto did', () => {
+    const key = Buffer.from('sk_bytes');
+    expect(hmacSha256Hex(key, 'm')).toBe(createHmac('sha256', key).update('m').digest('hex'));
+  });
+
+  it('refuses what is not bytes instead of hashing nothing', () => {
+    expect(() => sha256HexOf(undefined as never)).toThrow(TypeError);
+    expect(() => sha256HexOf({ type: 'Buffer', data: [1] } as never)).toThrow(TypeError);
+  });
+});
+
+describe('randomUuid without crypto.randomUUID', () => {
+  it('builds a v4 UUID from getRandomValues', () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: (a: Uint8Array) => real.getRandomValues(a) });
+    try {
+      expect(randomUuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

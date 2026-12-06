@@ -14,6 +14,7 @@ import {
   generateHmacSignatureForFiles,
   generateWebhookSignature,
   ProofAgeClient,
+  ProofAgeError,
   SDK_VERSION,
   ValidationError,
   verifyWebhookSignature,
@@ -209,6 +210,22 @@ export async function runStandInScenario({ baseUrl, apiKey, secretKey }) {
     const stream = await client.verifications('550e8400-e29b-41d4-a716-446655440000').downloadMedia('media-1');
     const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
     check(bytes.length === file.length && bytes.every((b, i) => b === file[i]), 'downloaded bytes differ');
+  });
+  await step(report, 'downloadMediaTo (a file where there is a file system, a ProofAgeError where there is none)', async () => {
+    const path = `/tmp/proofage-runtime-smoke-${Math.random().toString(36).slice(2)}.bin`;
+    try {
+      await client.verifications('550e8400-e29b-41d4-a716-446655440000').downloadMediaTo('media-1', path);
+    } catch (error) {
+      check(error instanceof ProofAgeError && error.message.includes('downloadMediaTo()'), `threw ${error?.name}: ${error?.message}`);
+      check(!/^(Node|Deno|Bun) /.test(report.runtime), `${report.runtime} has a file system but did not write: ${error.message}`);
+      return 'no file system here: ProofAgeError';
+    }
+    const fsModule = 'node:fs/promises'; // a variable, so bundlers leave it alone here too
+    const fs = await import(/* webpackIgnore: true */ fsModule);
+    const written = new Uint8Array(await fs.readFile(path));
+    await fs.unlink(path);
+    check(written.length === file.length && written.every((b, i) => b === file[i]), 'the file on disk differs');
+    return `written to ${path}`;
   });
   await step(report, 'a wrong secret is refused (AuthenticationError)', async () => {
     const wrong = new ProofAgeClient({ apiKey, secretKey: `${secretKey}-wrong`, baseUrl, retryAttempts: 1 });

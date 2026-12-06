@@ -35,9 +35,12 @@ minimum is raised only in a minor release, announced one release ahead.
 | 24 | 2028-04-30 | 2029-04-30 |
 | 26 | 2029-04-30 | 2030-04-30 |
 
-It needs no Node built-ins and no `Buffer`: signing uses a bundled SHA-256/HMAC, and requests
-use the platform's `fetch`. The one exception is `downloadMediaTo()`, which writes to disk and so
-works on Node, Deno and Bun only; elsewhere use `downloadMedia()`, which returns a web stream.
+It needs no Node built-ins and no `Buffer`: signing uses a bundled SHA-256/HMAC (from
+[@noble/hashes](https://github.com/paulmillr/noble-hashes), MIT, notice in `LICENSE`), and
+requests use the platform's `fetch`. The one exception is `downloadMediaTo()`, which writes a
+file: use it on Node, Deno or Bun. Where there is no file system, such as Vercel's Edge runtime,
+it throws a `ProofAgeError` (a Worker writes only to its temporary in-memory `/tmp`); use
+`downloadMedia()`, which returns a web stream.
 
 ## Installation
 

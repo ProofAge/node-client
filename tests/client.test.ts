@@ -729,6 +729,22 @@ describe('uploadMedia', () => {
     expect((init.headers as Record<string, string>)['X-HMAC-Signature']).toBe('67845e46ad34645015ca0304d7a79d6f55a3dca425dd8a3f9be60ac0932f1196');
   });
 
+  it.each([
+    ['a string', 'bytes?'],
+    ['a Blob', new Blob(['x'])],
+    ['undefined', undefined],
+    ['a number', 5],
+    ['a JSON-serialised Buffer', { type: 'Buffer', data: [1, 2] }],
+  ])('refuses %s as the file before sending anything', async (_kind, file) => {
+    const spy = vi.fn(async () => new Response('', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+
+    await expect(
+      new ProofAgeClient(baseConfig).verifications('ver_123').uploadMedia({ type: 'selfie', file: file as never }),
+    ).rejects.toThrow(/file must be a Uint8Array/);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
   it('requires side and document on a document upload at the type level', () => {
     const file = Buffer.from('x');
     // @ts-expect-error — a document upload without side/document would answer 422

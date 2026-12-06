@@ -174,7 +174,7 @@ export function withQuery(endpoint: string, params: Record<string, QueryValue> =
 }
 
 /** Lowercase hex SHA-256 of the bytes (a Node `Buffer` is a `Uint8Array` and works as is). */
-export function sha256Hex(buffer: Uint8Array): string {
+export function sha256Hex(buffer: ArrayBufferView | ArrayBuffer): string {
   return sha256HexOf(buffer);
 }
 
@@ -189,7 +189,7 @@ export function generateHmacSignatureForFiles(
   version: string,
   endpoint: string,
   formFields: Record<string, unknown>,
-  fileBuffers: Uint8Array[],
+  fileBuffers: Array<ArrayBufferView | ArrayBuffer>,
   timestamp?: string | number,
 ): string {
   const m = method.toUpperCase();

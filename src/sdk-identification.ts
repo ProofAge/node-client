@@ -59,6 +59,19 @@ export function resolveUserAgent(userAgent: string | undefined): string {
  * define a Node-compatible `process.version`, so they are checked first.
  */
 export function detectRuntime(): string | undefined {
+  try {
+    return readRuntime();
+  } catch {
+    return undefined; // a throwing getter on some global must not break the client
+  }
+}
+
+/** A version as a User-Agent can carry it: letters, digits, `.`, `+`, `-` and `_` only. */
+function cleanVersion(version: string): string {
+  return version.replace(/[^\w.+-]/g, '').slice(0, 32);
+}
+
+function readRuntime(): string | undefined {
   const g = globalThis as {
     Bun?: { version?: unknown };
     Deno?: { version?: { deno?: unknown } };
@@ -67,10 +80,10 @@ export function detectRuntime(): string | undefined {
     process?: { version?: unknown; versions?: { node?: unknown } };
   };
   if (typeof g.Bun?.version === 'string') {
-    return `Bun ${g.Bun.version}`;
+    return `Bun ${cleanVersion(g.Bun.version)}`.trim();
   }
   if (typeof g.Deno?.version?.deno === 'string') {
-    return `Deno ${g.Deno.version.deno}`;
+    return `Deno ${cleanVersion(g.Deno.version.deno)}`.trim();
   }
   if (typeof g.EdgeRuntime === 'string') {
     return 'Vercel-Edge';
@@ -79,7 +92,7 @@ export function detectRuntime(): string | undefined {
     return 'Cloudflare-Workers';
   }
   const node = g.process?.versions?.node ?? (typeof g.process?.version === 'string' ? g.process.version.replace(/^v/, '') : undefined);
-  return typeof node === 'string' && node !== '' ? `Node ${node}` : undefined;
+  return typeof node === 'string' && cleanVersion(node) !== '' ? `Node ${cleanVersion(node)}` : undefined;
 }
 
 /**
