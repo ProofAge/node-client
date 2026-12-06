@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "A strict TypeScript project with no @types/node and no skipLibCheck: the published types must compile here (see runtimes/run.sh types).",
+  "dependencies": {
+    "@proofage/node": "file:../proofage-node.tgz"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "typescript-7": "npm:typescript@7.0.2"
+  }
+}

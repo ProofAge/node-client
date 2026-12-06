@@ -16,11 +16,24 @@ The same package runs, with no flags or polyfills, on:
 
 | Runtime | Supported | Tested in CI |
 | --- | --- | --- |
-| Node.js (servers, AWS Lambda, Vercel Functions, Netlify Functions) | 22, 24, 26 | 22, 24, 26 |
+| Node.js (servers, AWS Lambda, Vercel Functions, Netlify Functions) | 22.0+, 24, 26 | 22.0.0, 22, 24, 26 |
 | Deno, including Supabase Edge Functions | 2.x | 2.1.4 (Supabase's) and the latest 2.x |
-| Bun | 1.x | the latest |
-| Cloudflare Workers | without `nodejs_compat` (with it too) | workerd via Wrangler |
-| Vercel Edge runtime: Edge routes and Next.js middleware | ✓ | `next build` + `next start` |
+| Bun | 1.1+ | 1.1.0 and the latest |
+| Cloudflare Workers | with or without `nodejs_compat` | both, in workerd via Wrangler |
+| Vercel Edge runtime: Edge routes and Next.js middleware | ✓ | Next.js 15.5 and 16 (`next build` + `next start`) |
+
+The published types compile without `@types/node` (TypeScript 5 and 7, strict, no
+`skipLibCheck`), and the package resolves correctly from ESM and CommonJS under every
+`moduleResolution`.
+
+A Node.js line stays supported for 12 months after it reaches end-of-life upstream; the
+minimum is raised only in a minor release, announced one release ahead.
+
+| Node.js | End-of-life upstream | Supported until |
+| --- | --- | --- |
+| 22 | 2027-04-30 | 2028-04-30 |
+| 24 | 2028-04-30 | 2029-04-30 |
+| 26 | 2029-04-30 | 2030-04-30 |
 
 It needs no Node built-ins and no `Buffer`: signing uses a bundled SHA-256/HMAC, and requests
 use the platform's `fetch`. The one exception is `downloadMediaTo()`, which writes to disk and so

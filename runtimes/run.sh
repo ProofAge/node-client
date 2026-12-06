@@ -2,12 +2,15 @@
 # Runs the runtime scenario (runtimes/shared/scenario.mjs) against the packed SDK on each target,
 # the way a customer project installs it, with runtimes/stand-in.mjs checking every signature.
 #
-#   runtimes/run.sh node deno bun cloudflare next      (any subset; node and npm are always needed)
+#   runtimes/run.sh node deno bun cloudflare next types package   (any subset; node and npm are always needed)
 #
 # node        the tarball under Node, as ESM and CommonJS (require)
 # deno, bun   the same entry under Deno / Bun (needs deno / bun on PATH)
-# cloudflare  a Worker WITHOUT nodejs_compat, in workerd via `wrangler dev`
+# cloudflare  a Worker without nodejs_compat, then the same Worker with it, in workerd via `wrangler dev`
 # next        `next build && next start`: a Node route, an Edge route and Edge middleware
+#             (NEXT_VERSION=15.5.x picks another Next.js than the one in next/package.json)
+# types       a strict TypeScript project with no @types/node and no skipLibCheck, on TS 5 and TS 7
+# package     publint and "are the types wrong" on the tarball (exports, ESM/CJS, every moduleResolution)
 set -euo pipefail
 
 runtimes="$(cd "$(dirname "$0")" && pwd)"
@@ -72,14 +75,24 @@ for target in "$@"; do
       ;;
     cloudflare)
       prepare cloudflare
-      port="$(free_port)"
-      (cd "$runtimes/cloudflare" && npx wrangler dev --ip 127.0.0.1 --port "$port" --log-level warn >"$runtimes/.wrangler.log" 2>&1) &
-      pids+=($!)
-      wait_for "http://127.0.0.1:$port/" || { cat "$runtimes/.wrangler.log"; exit 1; }
-      curl -s "http://127.0.0.1:$port/stand-in?base=$base" | node "$runtimes/check-report.mjs" "Cloudflare Workers (no nodejs_compat)" "Cloudflare-Workers"
+      for config in wrangler.toml wrangler.compat.toml; do
+        port="$(free_port)"
+        (cd "$runtimes/cloudflare" && npx wrangler dev -c "$config" --ip 127.0.0.1 --port "$port" --log-level warn >"$runtimes/.wrangler.log" 2>&1) &
+        pid=$!
+        pids+=($pid)
+        wait_for "http://127.0.0.1:$port/" || { cat "$runtimes/.wrangler.log"; exit 1; }
+        label="Cloudflare Workers (without nodejs_compat)"
+        [ "$config" = wrangler.compat.toml ] && label="Cloudflare Workers (with nodejs_compat)"
+        curl -s "http://127.0.0.1:$port/stand-in?base=$base" | node "$runtimes/check-report.mjs" "$label" "Cloudflare-Workers"
+        kill "$pid" 2>/dev/null || true
+      done
       ;;
     next)
       prepare next
+      if [ -n "${NEXT_VERSION:-}" ]; then
+        (cd "$runtimes/next" && npm install --no-save --no-package-lock --no-audit --no-fund --silent "next@$NEXT_VERSION")
+      fi
+      echo "  Next.js $(cd "$runtimes/next" && node -p "require('next/package.json').version")"
       port="$(free_port)"
       (cd "$runtimes/next" && npx next build >"$runtimes/.next-build.log" 2>&1) || { cat "$runtimes/.next-build.log"; exit 1; }
       grep -iE "warn|edge runtime|node\.js (module|api)" "$runtimes/.next-build.log" || true
@@ -89,6 +102,18 @@ for target in "$@"; do
       curl -s "http://127.0.0.1:$port/api/node?base=$base" | node "$runtimes/check-report.mjs" "Next.js route, Node runtime" "Node "
       curl -s "http://127.0.0.1:$port/api/edge?base=$base" | node "$runtimes/check-report.mjs" "Next.js route, Edge runtime" "Vercel-Edge"
       curl -s "http://127.0.0.1:$port/mw" | node "$runtimes/check-report.mjs" "Next.js middleware (Edge)" "Vercel-Edge"
+      ;;
+    types)
+      prepare types
+      for tsc in typescript typescript-7; do
+        version="$(cd "$runtimes/types" && node -p "require('$tsc/package.json').version")"
+        (cd "$runtimes/types" && node "node_modules/$tsc/bin/tsc" -p tsconfig.json) || { echo "✗ types: TypeScript $version" >&2; exit 1; }
+        echo "✓ types: compile on TypeScript $version with no @types/node and no skipLibCheck"
+      done
+      ;;
+    package)
+      npx --yes publint@0.3.25 --strict "$runtimes/proofage-node.tgz"
+      npx --yes @arethetypeswrong/cli@0.18.5 "$runtimes/proofage-node.tgz"
       ;;
     *)
       echo "unknown target: $target" >&2; exit 2 ;;

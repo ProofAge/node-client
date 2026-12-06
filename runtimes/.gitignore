@@ -7,3 +7,6 @@ next/.next/
 next/next-env.d.ts
 cloudflare/.wrangler/
 .stand-in.log
+.wrangler.log
+.next-build.log
+.next-start.log

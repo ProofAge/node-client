@@ -25,11 +25,12 @@ jobs:
     #   26      Current until Oct  -> add when it goes LTS
     #
     # Reviewed 2026-12-06: 26 is LTS, and Vercel Functions already run it by default
-    # (a deployed test route reported Node 26.13.1) -> tested.
+    # (a deployed test route reported Node 26.13.1) -> tested. 22.0.0 is the `engines` floor:
+    # global fetch, FormData, Web Crypto and the CommonJS build must work there too.
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22, 24, 26]
+        node-version: ['22.0.0', 22, 24, 26]
 
     name: Node ${{ matrix.node-version }}
 
@@ -95,7 +96,12 @@ jobs:
   bun:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    name: Bun
+    # 1.1.0 is the oldest Bun the README promises; latest is what new projects get.
+    strategy:
+      fail-fast: false
+      matrix:
+        bun-version: ['1.1.0', 'latest']
+    name: Bun ${{ matrix.bun-version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -105,14 +111,15 @@ jobs:
       - run: npm ci
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: latest
+          bun-version: ${{ matrix.bun-version }}
       - name: Runtime scenario on Bun
         run: runtimes/run.sh bun
 
   cloudflare:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # workerd through `wrangler dev`, the Worker WITHOUT nodejs_compat (runtimes/cloudflare).
+    # workerd through `wrangler dev`: the Worker without nodejs_compat, then with it
+    # (runtimes/cloudflare).
     name: Cloudflare Workers
     steps:
       - uses: actions/checkout@v4
@@ -128,8 +135,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # `next build && next start`: a route on the Node runtime, one on the Edge runtime (what
-    # Vercel Edge Functions run) and Edge middleware.
-    name: Next.js (Node and Edge runtimes)
+    # Vercel Edge Functions run) and Edge middleware. 15 is still what most projects run
+    # (our demo too); 16 is current.
+    strategy:
+      fail-fast: false
+      matrix:
+        next-version: ['15.5.29', '16.4.6']
+    name: Next.js ${{ matrix.next-version }} (Node and Edge runtimes)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -139,3 +151,22 @@ jobs:
       - run: npm ci
       - name: Runtime scenario on Next.js
         run: runtimes/run.sh next
+        env:
+          NEXT_VERSION: ${{ matrix.next-version }}
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # What consumers see before any code runs: the published types compile in a strict
+    # project with no @types/node and no skipLibCheck (TypeScript 5 and 7), and publint plus
+    # "are the types wrong" accept the exports for ESM, CommonJS and every moduleResolution.
+    name: Package, exports and types
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Types without @types/node, publint, are-the-types-wrong
+        run: runtimes/run.sh types package
