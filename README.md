@@ -12,12 +12,24 @@ This package provides a first-class Node.js integration: auto-configuration from
 
 ## Requirements
 
-- Node.js 22+ (see `engines` in package.json), or Deno 2, including Supabase Edge Functions
+The same package runs, with no flags or polyfills, on:
+
+| Runtime | Supported | Tested in CI |
+| --- | --- | --- |
+| Node.js (servers, AWS Lambda, Vercel Functions, Netlify Functions) | 22, 24, 26 | 22, 24, 26 |
+| Deno, including Supabase Edge Functions | 2.x | 2.1.4 (Supabase's) and the latest 2.x |
+| Bun | 1.x | the latest |
+| Cloudflare Workers | without `nodejs_compat` (with it too) | workerd via Wrangler |
+| Vercel Edge runtime: Edge routes and Next.js middleware | ✓ | `next build` + `next start` |
+
+It needs no Node built-ins and no `Buffer`: signing uses a bundled SHA-256/HMAC, and requests
+use the platform's `fetch`. The one exception is `downloadMediaTo()`, which writes to disk and so
+works on Node, Deno and Bun only; elsewhere use `downloadMedia()`, which returns a web stream.
 
 ## Installation
 
 ```bash
-npm install @proofage/node
+npm install @proofage/node    # or: pnpm add / yarn add / bun add @proofage/node
 ```
 
 On Deno and in Supabase Edge Functions, import it with the `npm:` specifier; there is nothing to install:
@@ -29,6 +41,31 @@ const client = new ProofAgeClient({
   apiKey: Deno.env.get('PROOFAGE_API_KEY'),
   secretKey: Deno.env.get('PROOFAGE_SECRET_KEY'),
 });
+```
+
+A Supabase Edge Function that receives ProofAge's webhooks must be deployed with JWT
+verification off (`supabase functions deploy <name> --no-verify-jwt`, or `verify_jwt = false`
+for that function in `supabase/config.toml`). ProofAge signs its webhooks with HMAC and sends no
+Supabase JWT, so with the default setting Supabase answers `401 UNAUTHORIZED_NO_AUTH_HEADER`
+before your code runs, and a `4xx` is not retried.
+
+On Cloudflare Workers there is no `process.env` (unless you turn on `nodejs_compat`), so pass the
+keys from the Worker's environment:
+
+```ts
+import { ProofAgeClient, webhookHandler } from '@proofage/node';
+
+export default {
+  async fetch(request: Request, env: { PROOFAGE_API_KEY: string; PROOFAGE_SECRET_KEY: string }) {
+    const keys = { apiKey: env.PROOFAGE_API_KEY, secretKey: env.PROOFAGE_SECRET_KEY };
+    if (new URL(request.url).pathname === '/webhooks/proofage') {
+      return webhookHandler(async (payload) => { /* update your records */ }, keys)(request);
+    }
+    const client = new ProofAgeClient(keys);
+    const { url } = (await client.verifications().create({ external_id: 'user_123' }))!;
+    return Response.redirect(url, 303);
+  },
+};
 ```
 
 ## Quick Start
@@ -81,7 +118,7 @@ All options fall back to environment variables, then to defaults.
 | `retryAttempts` | `PROOFAGE_RETRY_ATTEMPTS` | `3` | Total attempts for transient failures (see below) |
 | `retryDelay` | `PROOFAGE_RETRY_DELAY` | `1000` | Base delay between retries (ms), multiplied by the attempt number |
 | `sdkTokens` | — | `[]` | For wrapper packages: `<name>/<version>` tokens prepended to `X-ProofAge-Sdk` (see below) |
-| `userAgent` | — | `ProofAge-Node/<version> (Node <runtime>)` | Overrides the `User-Agent` header |
+| `userAgent` | — | `ProofAge-Node/<version> (<runtime> <version>)`, e.g. `(Node 24.11.0)`, `(Deno 2.1.4)`, `(Cloudflare-Workers)` | Overrides the `User-Agent` header |
 | `clock` | — | `Date.now` | Milliseconds since the epoch, read on every attempt for `X-Timestamp`; set it in tests |
 
 The default moved from `https://api.proofage.xyz` to `https://api.proofage.net` in 0.14.0. The old host still answers identically (same keys, same signatures), so a `baseUrl` pinned to it keeps working.
@@ -114,7 +151,7 @@ await client.verifications().create({ external_id: 'order-42' }, { idempotencyKe
 ```
 
 **SDK identification.** Every request carries `X-ProofAge-Sdk: node/<package version>` and
-`User-Agent: ProofAge-Node/<package version> (Node <runtime version>)`, so ProofAge support can
+`User-Agent: ProofAge-Node/<package version> (<runtime> <runtime version>)` (`Node`, `Deno`, `Bun`, `Cloudflare-Workers` or `Vercel-Edge`), so ProofAge support can
 tell which client and version sent it. Neither header is part of the HMAC signature. A package
 that wraps this client names itself with `sdkTokens`, outermost first; the client's own token
 always stays last:
