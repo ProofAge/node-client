@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,10 +26,14 @@ jobs:
     #   22 Jod  LTS                -> tested
     #   24 Krypton LTS             -> tested, and what publish.yml releases on
     #   26      Current until Oct  -> add when it goes LTS
+    #
+    # Reviewed 2026-12-06: 26 is LTS, and Vercel Functions already run it by default
+    # (a deployed test route reported Node 26.13.1) -> tested. 22.0.0 is the `engines` floor:
+    # global fetch, FormData, Web Crypto and the CommonJS build must work there too.
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22, 24]
+        node-version: ['22.0.0', 22, 24, 26]
 
     name: Node ${{ matrix.node-version }}
 
@@ -52,14 +59,19 @@ jobs:
       - name: Build package
         run: npm run build
 
+      - name: Packed package on Node (ESM and CommonJS)
+        run: runtimes/run.sh node
+
+  # The runtime scenario (runtimes/shared/scenario.mjs) against the packed package on every
+  # runtime customers deploy to, each calling runtimes/stand-in.mjs, which checks every signature
+  # with its own code. The package must run on all of them with no flags: no node:crypto, no
+  # Buffer, no nodejs_compat.
   deno:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
-    # Deno is a supported runtime: Supabase Edge Functions load the package as
-    # npm:@proofage/node, and customers integrate from there. scripts/deno-smoke.sh
-    # packs the SDK and runs deno/smoke.ts against the tarball (HMAC vectors, a
-    # signed create, the webhook handler).
+    # Supabase Edge Functions load the package as npm:@proofage/node, and customers integrate
+    # from there.
     #
     #   2.1.4  the Deno that Supabase Edge Runtime 1.77-1.79 reported in production
     #          User-Agents (Nov 2026); raise it when Supabase moves on
@@ -72,22 +84,92 @@ jobs:
     name: Deno ${{ matrix.deno-version }}
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Setup Deno
-        uses: denoland/setup-deno@v2
+      - run: npm ci
+      - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ matrix.deno-version }}
+      - name: Runtime scenario on Deno
+        run: runtimes/run.sh deno
 
-      - name: Deno smoke test
-        run: scripts/deno-smoke.sh
+  bun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # 1.1.0 is the oldest Bun the README promises; latest is what new projects get.
+    strategy:
+      fail-fast: false
+      matrix:
+        bun-version: ['1.1.0', 'latest']
+    name: Bun ${{ matrix.bun-version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ matrix.bun-version }}
+      - name: Runtime scenario on Bun
+        run: runtimes/run.sh bun
+
+  cloudflare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # workerd through `wrangler dev`: the Worker without nodejs_compat, then with it
+    # (runtimes/cloudflare).
+    name: Cloudflare Workers
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Runtime scenario on Cloudflare Workers
+        run: runtimes/run.sh cloudflare
+
+  next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # `next build && next start`: a route on the Node runtime, one on the Edge runtime (what
+    # Vercel Edge Functions run) and Edge middleware. 15 is still what most projects run
+    # (our demo too); 16 is current.
+    strategy:
+      fail-fast: false
+      matrix:
+        next-version: ['15.5.29', '16.4.6']
+    name: Next.js ${{ matrix.next-version }} (Node and Edge runtimes)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Runtime scenario on Next.js
+        run: runtimes/run.sh next
+        env:
+          NEXT_VERSION: ${{ matrix.next-version }}
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # What consumers see before any code runs: the published types compile in a strict
+    # project with no @types/node and no skipLibCheck (TypeScript 5 and 7), and publint plus
+    # "are the types wrong" accept the exports for ESM, CommonJS and every moduleResolution.
+    name: Package, exports and types
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Types without @types/node, publint, are-the-types-wrong
+        run: runtimes/run.sh types package

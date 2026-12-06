@@ -115,7 +115,8 @@ export type DocumentType = 'id' | 'driver_license' | 'passport' | 'residence_per
 
 interface UploadMediaCommon {
   /** The image bytes (10 MB max; documents need at least 200px on each edge). */
-  file: Buffer | Uint8Array;
+  /** A Node `Buffer` is a `Uint8Array`; an `ArrayBuffer` (e.g. from `fetch().arrayBuffer()`) works too. */
+  file: Uint8Array | ArrayBuffer;
   /** Filename sent with the multipart part. Defaults to `upload.bin`. */
   filename?: string;
   /** @deprecated Sent by the ProofAge widget, not part of the public API. Still accepted; will be removed in a future minor release. */

@@ -13,7 +13,7 @@ match the API. A single object is never wrapped in `data`; the list endpoints an
 Every request also identifies the SDK: `X-ProofAge-Sdk: node/<package version>` (wrapper
 packages prepend their own `<name>/<version>` tokens via the `sdkTokens` option, outermost
 first, space-separated; the `node/<version>` token is always last) and `User-Agent:
-ProofAge-Node/<package version> (Node <runtime version>)` unless `userAgent` is set. Neither
+ProofAge-Node/<package version> (<runtime> <runtime version>)` (Node, Deno, Bun, Cloudflare-Workers or Vercel-Edge) unless `userAgent` is set. Neither
 header is signed.
 
 `baseUrl` is the API **origin without the version**: `https://api.proofage.net` (the default).
@@ -121,7 +121,7 @@ Request: `{ consent_version_id: number, text_sha256: string(64 hex) }`: the `id`
 Response: `{ consent_version_id: number, consent_accepted_at: string }`
 
 ### POST /verifications/{verification}/media — `client.verifications(id).uploadMedia(payload)` (multipart) → `null`
-Request (`UploadMediaPayload`): `{ file: Buffer|Uint8Array (image, <=10 MB; documents >=200px per edge), filename?: string, type: "selfie"|"document", side: "front"|"back" (required when type=document), document: "id"|"driver_license"|"passport"|"residence_permit" (required when type=document) }`. `null`/`undefined` fields are not sent.
+Request (`UploadMediaPayload`): `{ file: Uint8Array|ArrayBuffer (a Node Buffer is a Uint8Array; image, <=10 MB; documents >=200px per edge), filename?: string, type: "selfie"|"document", side: "front"|"back" (required when type=document), document: "id"|"driver_license"|"passport"|"residence_permit" (required when type=document) }`. `null`/`undefined` fields are not sent.
 Response: `200` with an **empty body**; the method resolves to `null`. Requires consent accepted first.
 Errors: `422` flat `{ code, message }` when the image is rejected (e.g. `FACE_NOT_FOUND`), `422` `{ message, errors }` for invalid fields, `500` flat `{ code: "VALIDATION_SERVICE_UNAVAILABLE", message }`.
 

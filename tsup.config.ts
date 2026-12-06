@@ -9,6 +9,10 @@ export default defineConfig([
     clean: true,
     splitting: false,
     treeshake: true,
+    // ESM-only, so the CommonJS build cannot require() it: ship it inside dist instead.
+    noExternal: ['@noble/hashes'],
+    // Keep `node:` specifiers as written (tsup strips the prefix by default).
+    removeNodeProtocol: false,
   },
   {
     entry: ['src/cli.ts'],

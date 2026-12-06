@@ -1,0 +1,6 @@
+# The same Worker WITH nodejs_compat, as many projects have it on: the package must work both ways.
+name = "proofage-sdk-runtime-smoke-compat"
+main = "src/index.mjs"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true

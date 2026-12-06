@@ -3,13 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProofAgeClient } from '../src/client.js';
 import { ProofAgeError } from '../src/errors.js';
 import { generateHmacSignature } from '../src/hmac.js';
+import { detectRuntime } from '../src/sdk-identification.js';
 import { SDK_VERSION } from '../src/version.js';
 
 /**
  * Every request identifies the SDK that sent it:
  *
  *   X-ProofAge-Sdk: [<wrapper>/<version> ...] node/<package version>
- *   User-Agent:     ProofAge-Node/<package version> (Node <runtime version>)
+ *   User-Agent:     ProofAge-Node/<package version> (<runtime> <runtime version>), e.g. (Node 24.11.0)
  *
  * The same contract is implemented by the PHP, Laravel, WordPress and Shopify clients. The
  * header is not signed: HMAC stays METHOD + path + body.
@@ -199,5 +200,58 @@ describe('X-ProofAge-Sdk and User-Agent', () => {
     const [, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
     const expected = generateHmacSignature('test-secret-key', 'POST', 'v1', 'verifications', init.body as string, '1795049078');
     expect(sentHeaders(spy)['X-HMAC-Signature']).toBe(expected);
+  });
+});
+
+describe('detectRuntime', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('names Node with its version', () => {
+    expect(detectRuntime()).toBe(`Node ${process.versions.node}`);
+  });
+
+  it('names Bun and Deno before the Node-compatible process they also define', () => {
+    vi.stubGlobal('Bun', { version: '1.3.2' });
+    expect(detectRuntime()).toBe('Bun 1.3.2');
+    vi.unstubAllGlobals();
+
+    vi.stubGlobal('Deno', { version: { deno: '2.1.4' } });
+    expect(detectRuntime()).toBe('Deno 2.1.4');
+  });
+
+  it('names Vercel Edge and Cloudflare Workers', () => {
+    vi.stubGlobal('EdgeRuntime', 'edge-runtime');
+    expect(detectRuntime()).toBe('Vercel-Edge');
+    vi.unstubAllGlobals();
+
+    vi.stubGlobal('navigator', { userAgent: 'Cloudflare-Workers' });
+    expect(detectRuntime()).toBe('Cloudflare-Workers');
+  });
+
+  it('keeps only version characters a header can carry, and survives a throwing global', () => {
+    vi.stubGlobal('Deno', { version: { deno: '2.1.4\r\nX-Injected: 1 é' } });
+    expect(detectRuntime()).toBe('Deno 2.1.4X-Injected1');
+    vi.unstubAllGlobals();
+
+    vi.stubGlobal('Bun', {
+      get version(): string {
+        throw new Error('boom');
+      },
+    });
+    expect(detectRuntime()).toBeUndefined();
+  });
+
+  it('sends the runtime in the default User-Agent', async () => {
+    const spy = stubFetch();
+    vi.stubGlobal('Deno', { version: { deno: '2.1.4' } });
+    const client = new ProofAgeClient(baseConfig);
+    vi.unstubAllGlobals();
+    vi.stubGlobal('fetch', spy);
+
+    await client.workspace().get();
+
+    expect(sentHeaders(spy)['User-Agent']).toBe(`ProofAge-Node/${packageVersion} (Deno 2.1.4)`);
   });
 });

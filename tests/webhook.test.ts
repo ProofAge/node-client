@@ -226,6 +226,30 @@ describe('verifyWebhookSignature', () => {
     ).toThrow(WebhookVerificationError);
   });
 
+  it.each([Number.NaN, -1])('keeps the 300 s window when tolerance is %s', (tolerance) => {
+    const ts = Math.floor(Date.now() / 1000) - 3600;
+    const signature = generateWebhookSignature({}, secretKey, ts);
+
+    expect(() =>
+      verifyWebhookSignature({ rawBody: '{}', signature, timestamp: ts, authClient: apiKey, secretKey, apiKey, tolerance }),
+    ).toThrow(expect.objectContaining({ code: 'TIMESTAMP_TOO_OLD' }));
+  });
+
+  it('refuses a signature that is not a string (a repeated header) as INVALID_SIGNATURE', () => {
+    const ts = Math.floor(Date.now() / 1000);
+
+    expect(() =>
+      verifyWebhookSignature({
+        rawBody: '{}',
+        signature: Array.from({ length: 64 }, () => 'a') as never,
+        timestamp: ts,
+        authClient: apiKey,
+        secretKey,
+        apiKey,
+      }),
+    ).toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+  });
+
   it('resolves keys from process.env when omitted', () => {
     process.env.PROOFAGE_API_KEY = apiKey;
     process.env.PROOFAGE_SECRET_KEY = secretKey;

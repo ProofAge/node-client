@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { constantTimeEqual, hmacSha256Hex } from './crypto.js';
 import { WebhookVerificationError, type WebhookVerificationErrorCode } from './errors.js';
 import type { WebhookPayload } from './types.js';
 
@@ -32,16 +32,11 @@ function throwErr(code: WebhookVerificationErrorCode, message: string, status = 
 }
 
 function generateExpectedSignature(payload: string, timestamp: number, secretKey: string): string {
-  return createHmac('sha256', secretKey)
-    .update(`${timestamp}.${payload}`, 'utf8')
-    .digest('hex');
+  return hmacSha256Hex(secretKey, `${timestamp}.${payload}`);
 }
 
 function signaturesMatch(signature: string, expected: string): boolean {
-  const sigBuf = Buffer.from(signature, 'utf8');
-  const expBuf = Buffer.from(expected, 'utf8');
-
-  return sigBuf.length === expBuf.length && timingSafeEqual(sigBuf, expBuf);
+  return constantTimeEqual(signature, expected);
 }
 
 function canonicalizeJsonPayload(payload: string): string | null {
@@ -70,10 +65,18 @@ export function verifyWebhookSignature(input: VerifyWebhookSignatureInput): void
 
   const secretKey = input.secretKey ?? envStr('PROOFAGE_SECRET_KEY');
   const apiKey = input.apiKey ?? envStr('PROOFAGE_API_KEY');
-  const tolerance = input.tolerance ?? envInt('PROOFAGE_WEBHOOK_TOLERANCE') ?? 300;
+  const requestedTolerance = input.tolerance ?? envInt('PROOFAGE_WEBHOOK_TOLERANCE') ?? 300;
+  // NaN (e.g. Number(undefined)) would turn the timestamp check off, since `x > NaN` is always
+  // false; a negative value makes no sense. Both fall back to the default. Infinity stays a
+  // deliberate "no limit".
+  const tolerance = !Number.isNaN(requestedTolerance) && requestedTolerance >= 0 ? requestedTolerance : 300;
 
   if (!signature) {
     throwErr('MISSING_SIGNATURE', 'X-HMAC-Signature header is required');
+  }
+  if (typeof signature !== 'string') {
+    // e.g. a header repeated into an array by the framework: refuse it as a bad signature.
+    throwErr('INVALID_SIGNATURE', 'X-HMAC-Signature header is invalid');
   }
   if (timestamp === null || timestamp === undefined || timestamp === '') {
     throwErr('MISSING_TIMESTAMP', 'X-Timestamp header is required');
@@ -204,5 +207,5 @@ export function webhookHandler(
 export function generateWebhookSignature(payload: Record<string, unknown>, secret: string, timestamp: number): string {
   const jsonPayload = JSON.stringify(payload);
   const signaturePayload = `${timestamp}.${jsonPayload}`;
-  return createHmac('sha256', secret).update(signaturePayload, 'utf8').digest('hex');
+  return hmacSha256Hex(secret, signaturePayload);
 }
