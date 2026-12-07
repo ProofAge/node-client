@@ -516,3 +516,110 @@ describe('webhookHandler', () => {
     expect(res.status).toBe(500);
   });
 });
+
+describe('webhook size limits', () => {
+  const secretKey = 'sk_test_12345678901234567890123456789012345678901234567890';
+  const apiKey = 'pk_test_12345678901234567890123456789012345678901234567890';
+
+  /** A body whose raw bytes differ from JSON.stringify(JSON.parse(body)), signed over that re-encoding. */
+  function reencodedBody(fillerChars: number): { rawBody: string; signature: string; ts: number } {
+    const rawBody = `{"verification_id":"v1","status":"approved","note":"\\u00e9${'x'.repeat(fillerChars)}"}`;
+    const ts = Math.floor(Date.now() / 1000);
+    const signature = generateWebhookSignature(JSON.parse(rawBody) as Record<string, unknown>, secretKey, ts);
+    return { rawBody, signature, ts };
+  }
+
+  function signedRequest(rawBody: string, headers: Record<string, string> = {}): Request {
+    const ts = Math.floor(Date.now() / 1000);
+    const signature = generateWebhookSignature(JSON.parse(rawBody) as Record<string, unknown>, secretKey, ts);
+    return new Request('http://localhost/webhook', {
+      method: 'POST',
+      headers: { 'x-hmac-signature': signature, 'x-timestamp': String(ts), 'x-auth-client': apiKey, ...headers },
+      body: rawBody,
+    });
+  }
+
+  it('still accepts a re-encoded body up to 128 KiB', () => {
+    const { rawBody, signature, ts } = reencodedBody(1000);
+    expect(() => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey })).not.toThrow();
+  });
+
+  it('checks a body over 128 KiB against its raw bytes only, never re-encoding it', () => {
+    const { rawBody, signature, ts } = reencodedBody(128 * 1024);
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(() => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey }))
+        .toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  it('counts the 128 KiB in UTF-8 bytes, not in characters', () => {
+    // 50 000 three-byte characters: under 128 Ki characters, over 128 KiB.
+    const { rawBody, signature, ts } = reencodedBody(0);
+    const wide = rawBody.replace('"}', `${'€'.repeat(50_000)}"}`);
+    const wideSignature = generateWebhookSignature(JSON.parse(wide) as Record<string, unknown>, secretKey, ts);
+    expect(signature).not.toBe(wideSignature);
+    expect(() => verifyWebhookSignature({ rawBody: wide, signature: wideSignature, timestamp: ts, authClient: apiKey, secretKey, apiKey }))
+      .toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+  });
+
+  it('accepts a raw-signed body over 128 KiB', () => {
+    const rawBody = JSON.stringify({ verification_id: 'v1', status: 'approved', note: 'x'.repeat(200 * 1024) });
+    const ts = Math.floor(Date.now() / 1000);
+    const signature = generateWebhookSignature(JSON.parse(rawBody) as Record<string, unknown>, secretKey, ts);
+    expect(() => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey })).not.toThrow();
+  });
+
+  it('handleWebhook refuses a body over 1 MiB by default as PAYLOAD_TOO_LARGE', async () => {
+    const rawBody = JSON.stringify({ verification_id: 'v1', status: 'approved', note: 'x'.repeat(1024 * 1024) });
+    const result = await handleWebhook(signedRequest(rawBody), { secretKey, apiKey });
+    expect(result.verified).toBe(false);
+    expect(result.error).toContain('PAYLOAD_TOO_LARGE');
+  });
+
+  it('handleWebhook takes maxBodyBytes, and a body of exactly that size passes', async () => {
+    const rawBody = JSON.stringify({ verification_id: 'v1', status: 'approved' });
+    const exact = await handleWebhook(signedRequest(rawBody), { secretKey, apiKey, maxBodyBytes: rawBody.length });
+    expect(exact.verified).toBe(true);
+    const over = await handleWebhook(signedRequest(rawBody), { secretKey, apiKey, maxBodyBytes: rawBody.length - 1 });
+    expect(over.error).toContain('PAYLOAD_TOO_LARGE');
+  });
+
+  it('handleWebhook refuses a declared Content-Length over the limit without reading the body', async () => {
+    const request = signedRequest('{"verification_id":"v1"}', { 'content-length': String(2 * 1024 * 1024) });
+    const text = vi.spyOn(request, 'text');
+    const result = await handleWebhook(request, { secretKey, apiKey });
+    expect(result.error).toContain('PAYLOAD_TOO_LARGE');
+    expect(text).not.toHaveBeenCalled();
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it('handleWebhook stops reading a streamed body once it passes the limit', async () => {
+    let pulled = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(64 * 1024).fill(0x20));
+        if (pulled > 100) controller.close();
+      },
+    });
+    const request = new Request('http://localhost/webhook', {
+      method: 'POST',
+      headers: { 'x-hmac-signature': 'x', 'x-timestamp': String(Math.floor(Date.now() / 1000)), 'x-auth-client': apiKey },
+      body: stream,
+      duplex: 'half',
+    } as RequestInit & { duplex: 'half' });
+    const result = await handleWebhook(request, { secretKey, apiKey, maxBodyBytes: 256 * 1024 });
+    expect(result.error).toContain('PAYLOAD_TOO_LARGE');
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it('webhookHandler answers 413 to an oversized body', async () => {
+    const handler = webhookHandler(async () => {}, { secretKey, apiKey, maxBodyBytes: 10 });
+    const res = await handler(signedRequest(JSON.stringify({ verification_id: 'v1', status: 'approved' })));
+    expect(res.status).toBe(413);
+  });
+});

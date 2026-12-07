@@ -371,7 +371,9 @@ export const POST = webhookHandler(async (payload) => {
 });
 ```
 
-Returns `200` on success, `401` on invalid signature, `400` on invalid JSON, `500` if your callback throws.
+Returns `200` on success, `401` on invalid signature, `400` on invalid JSON, `413` for a body over
+`maxBodyBytes` (default 1 MiB, refused before any hashing and never read past the limit), `500` if
+your callback throws.
 
 ### Manual verification
 
@@ -393,6 +395,11 @@ verifyWebhookSignature({
 const payload = JSON.parse(rawBody);
 ```
 
+`verifyWebhookSignature()` checks the raw body first. If that fails, it also accepts a signature
+over the body's JSON re-encoding (a proxy or framework that re-serialised the JSON), but only for
+bodies up to 128 KiB; a larger body is checked against its raw bytes only. It does not limit the
+body you pass: cap it where you read it (`handleWebhook()` and `webhookHandler()` do).
+
 ### Mid-level helper
 
 `handleWebhook()` verifies + parses in one call, returns a result object:
@@ -400,7 +407,7 @@ const payload = JSON.parse(rawBody);
 ```typescript
 import { handleWebhook } from '@proofage/node';
 
-const { verified, payload, error } = await handleWebhook(request);
+const { verified, payload, error } = await handleWebhook(request, { maxBodyBytes: 1024 * 1024 });
 if (!verified) {
   return new Response(null, { status: 401 });
 }

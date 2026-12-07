@@ -190,7 +190,12 @@ Headers: `X-Auth-Client` (api key), `X-Timestamp` (unix seconds), `X-HMAC-Signat
 (= hex HMAC-SHA256 of `{timestamp}.{rawJsonBody}` with the active secret key),
 `X-ProofAge-Webhook-Delivery-Id` (the delivery id: the same on every automatic retry of one
 delivery, a new one on a manual resend — de-duplicate on it). Verify with
-the package's `webhookHandler` / `verifyWebhookSignature` / `handleWebhook` helpers. The body
+the package's `webhookHandler` / `verifyWebhookSignature` / `handleWebhook` helpers.
+`handleWebhook(request, { maxBodyBytes })` and `webhookHandler(fn, { maxBodyBytes })` refuse a body
+over `maxBodyBytes` (default 1 MiB, `DEFAULT_WEBHOOK_MAX_BODY_BYTES`) before any hashing, without
+reading past the limit: `error` starts with `PAYLOAD_TOO_LARGE:` and `webhookHandler` answers 413.
+`verifyWebhookSignature` does not cap the body it is given; its fallback to the JSON re-encoding of
+the body runs only for bodies up to 128 KiB (UTF-8 bytes). The body
 is typed as `WebhookPayload`:
 
 ```

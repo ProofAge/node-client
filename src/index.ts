@@ -21,7 +21,13 @@ export {
   withQuery,
 } from './hmac.js';
 export type { QueryValue } from './hmac.js';
-export { generateWebhookSignature, handleWebhook, verifyWebhookSignature, webhookHandler } from './webhook.js';
+export {
+  DEFAULT_WEBHOOK_MAX_BODY_BYTES,
+  generateWebhookSignature,
+  handleWebhook,
+  verifyWebhookSignature,
+  webhookHandler,
+} from './webhook.js';
 export type { HandleWebhookOptions, HandleWebhookResult, VerifyWebhookSignatureInput } from './webhook.js';
 export {
   BLOCK_FACE_REASON_CODES,

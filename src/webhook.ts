@@ -39,8 +39,26 @@ function signaturesMatch(signature: string, expected: string): boolean {
   return constantTimeEqual(signature, expected);
 }
 
+/** Default cap of `handleWebhook()` / `webhookHandler()`: a larger body is refused before any hashing. */
+export const DEFAULT_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
+
+/**
+ * A body larger than this (in UTF-8 bytes) is checked against its raw bytes only, never re-encoded:
+ * the re-encoding fallback parses input that is not authenticated yet.
+ */
+const CANONICAL_FALLBACK_MAX_BYTES = 128 * 1024;
+
+function fitsCanonicalFallback(payload: string): boolean {
+  // A UTF-8 encoding is never shorter than the string's UTF-16 length, so a longer string is over
+  // the limit without encoding it.
+  if (payload.length > CANONICAL_FALLBACK_MAX_BYTES) {
+    return false;
+  }
+  return new TextEncoder().encode(payload).byteLength <= CANONICAL_FALLBACK_MAX_BYTES;
+}
+
 function canonicalizeJsonPayload(payload: string): string | null {
-  if (payload === '') {
+  if (payload === '' || !fitsCanonicalFallback(payload)) {
     return null;
   }
 
@@ -128,6 +146,11 @@ export interface HandleWebhookOptions {
   apiKey?: string;
   /** Seconds. Falls back to PROOFAGE_WEBHOOK_TOLERANCE env var, then 300. */
   tolerance?: number;
+  /**
+   * A larger body is refused as `PAYLOAD_TOO_LARGE` (`webhookHandler()` answers 413) before any
+   * hashing, and is not read past this size. Default 1 MiB (`DEFAULT_WEBHOOK_MAX_BODY_BYTES`).
+   */
+  maxBodyBytes?: number;
 }
 
 export interface HandleWebhookResult {
@@ -144,7 +167,13 @@ export interface HandleWebhookResult {
  * For a "middleware-like" approach that returns a `Response` directly, use `webhookHandler()`.
  */
 export async function handleWebhook(request: Request, options: HandleWebhookOptions = {}): Promise<HandleWebhookResult> {
-  const rawBody = await request.text();
+  const requested = options.maxBodyBytes;
+  const maxBodyBytes = typeof requested === 'number' && requested > 0 ? requested : DEFAULT_WEBHOOK_MAX_BODY_BYTES;
+  const rawBody = await readBodyUpTo(request, maxBodyBytes);
+
+  if (rawBody === null) {
+    return { verified: false, payload: null, error: `${PAYLOAD_TOO_LARGE}: the webhook body is too large` };
+  }
 
   try {
     verifyWebhookSignature({
@@ -169,9 +198,50 @@ export async function handleWebhook(request: Request, options: HandleWebhookOpti
   }
 }
 
+const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
+
+/**
+ * The body as text (UTF-8, like `request.text()`), or `null` when it is larger than `max` bytes:
+ * a declared `Content-Length` over the limit is refused without reading, and a stream is read
+ * no further than the first chunk that passes the limit.
+ */
+async function readBodyUpTo(request: Request, max: number): Promise<string | null> {
+  const declared = request.headers.get('content-length')?.trim();
+  if (declared !== undefined && /^[0-9]+$/.test(declared) && Number(declared) > max) {
+    return null;
+  }
+  if (request.body === null) {
+    return '';
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 /**
  * Drop-in webhook route handler. Verifies HMAC, parses payload, calls your callback, returns a Response.
- * If verification fails, returns 401. If your callback throws, returns 500.
+ * If verification fails, returns 401 (413 for a body over `maxBodyBytes`). If your callback throws, returns 500.
  *
  * @example
  * // Next.js App Router — entire route in one line:
@@ -188,7 +258,10 @@ export function webhookHandler(
     const result = await handleWebhook(request, options);
 
     if (!result.verified || !result.payload) {
-      return new Response(null, { status: result.error === 'Invalid JSON body' ? 400 : 401 });
+      const status = result.error === 'Invalid JSON body'
+        ? 400
+        : result.error?.startsWith(`${PAYLOAD_TOO_LARGE}:`) ? 413 : 401;
+      return new Response(null, { status });
     }
 
     try {

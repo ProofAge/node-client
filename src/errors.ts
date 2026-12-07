@@ -71,7 +71,8 @@ export type WebhookVerificationErrorCode =
   | 'CONFIGURATION_ERROR'
   | 'INVALID_AUTH_CLIENT'
   | 'TIMESTAMP_TOO_OLD'
-  | 'INVALID_SIGNATURE';
+  | 'INVALID_SIGNATURE'
+  | 'PAYLOAD_TOO_LARGE';
 
 export class WebhookVerificationError extends Error {
   readonly code: WebhookVerificationErrorCode;
