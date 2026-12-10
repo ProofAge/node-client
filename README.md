@@ -193,7 +193,7 @@ const client = new ProofAgeClient({ sdkTokens: ['shopify-app/1.4.0'] });
 - `client.verifications(id).estimation()` — `GET /v1/verifications/{id}/estimation`
 - `client.verifications(id).blockFace({ reason_code, reason })` — `POST /v1/verifications/{id}/blocked-face`
 - `client.verifications(id).erasePersonalData({ reason_code, reason })` — `DELETE /v1/verifications/{id}/personal-data` (resolves to the verification; final statuses only)
-- `client.verifications(id).setTestOutcome({ status, reason })` — `POST /v1/verifications/{id}/test-outcome` (test workspaces only)
+- `client.verifications(id).setTestOutcome({ status, reason, document })` — `POST /v1/verifications/{id}/test-outcome` (test workspaces only)
 - `client.webhookSubscriptions().create(body)` — `POST /v1/webhook-subscriptions`
 - `client.webhookSubscriptions().list()` — `GET /v1/webhook-subscriptions`
 - `client.webhookSubscriptions().delete(id)` — `DELETE /v1/webhook-subscriptions/{id}` (resolves to `null`)
@@ -227,6 +227,17 @@ through the widget. The decision webhooks are sent as for a real decision:
 const { id } = (await client.verifications().create({ external_id: 'user-42' }))!;
 const verification = await client.verifications(id).setTestOutcome({ status: 'declined' });
 // status: 'approved' | 'declined' | 'review' | 'resubmission_requested'
+```
+
+Nobody reads a document in a test workspace, so in a document check every outcome but `review`
+fills it with made-up values. Pass `document` to choose some of them, for instance a person of a
+given name and age; the values left out stay made up (not allowed with `review`):
+
+```typescript
+await client.verifications(id).setTestOutcome({
+  status: 'approved',
+  document: { first_name: 'Jane', last_name: 'Doe', date_of_birth: '2001-02-03' },
+});
 ```
 
 A live workspace throws a `ProofAgeError` with `code` `TEST_WORKSPACE_ONLY`; a verification that

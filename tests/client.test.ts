@@ -1012,6 +1012,23 @@ describe('setting a test outcome', () => {
     expect((init.headers as Record<string, string>)['X-HMAC-Signature']).toBe(expected);
   });
 
+  it('sends the document values in the body, and no document key without them', async () => {
+    const spy = vi.fn(async () => new Response(JSON.stringify({ id: 'ver_1', status: 'approved' }), { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+    const verification = new ProofAgeClient(baseConfig).verifications('ver_1');
+
+    await verification.setTestOutcome({
+      status: 'approved',
+      document: { type: 'passport', first_name: 'Zoé', date_of_birth: '2001-02-03', gender: 'F', address: null },
+    });
+    await verification.setTestOutcome({ status: 'approved' });
+
+    expect(spy.mock.calls.map((call) => (call as unknown as [string, RequestInit])[1].body)).toEqual([
+      '{"status":"approved","document":{"type":"passport","first_name":"Zoé","date_of_birth":"2001-02-03","gender":"F","address":null}}',
+      '{"status":"approved"}',
+    ]);
+  });
+
   it('surfaces TEST_WORKSPACE_ONLY on a live workspace', async () => {
     const body = { error: { code: 'TEST_WORKSPACE_ONLY', message: 'The outcome can only be set in a test workspace.' } };
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(body), { status: 403 })));

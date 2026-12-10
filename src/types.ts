@@ -234,6 +234,35 @@ export const TEST_VERIFICATION_OUTCOMES = ['approved', 'declined', 'review', 're
 
 export type TestVerificationOutcome = (typeof TEST_VERIFICATION_OUTCOMES)[number];
 
+/**
+ * The values a test outcome's document carries instead of made-up ones, by the names
+ * `document()` returns them under. A key left out stays made up. An age workspace takes `type`,
+ * `issuing_country`, `issuing_subdivision`, `first_name`, `last_name`, `date_of_birth` and
+ * `document_number`; a KYC workspace takes all of them.
+ */
+export interface TestOutcomeDocument {
+  type?: DocumentType | 'other' | null;
+  /** ISO 3166-1 alpha-2. */
+  issuing_country?: string | null;
+  /** Bare uppercase subdivision code, such as `FL`. */
+  issuing_subdivision?: string | null;
+  first_name?: string | null;
+  middle_name?: string | null;
+  last_name?: string | null;
+  /** `YYYY-MM-DD`, from 1900 to today. */
+  date_of_birth?: string | null;
+  gender?: 'F' | 'M' | 'X' | null;
+  /** ISO 3166-1 alpha-2. */
+  nationality?: string | null;
+  place_of_birth?: string | null;
+  address?: string | null;
+  document_number?: string | null;
+  /** `YYYY-MM-DD`. */
+  issue_date?: string | null;
+  /** `YYYY-MM-DD`. */
+  expiry_date?: string | null;
+}
+
 /** POST /v1/verifications/{id}/test-outcome body. Test workspaces only. */
 export interface SetTestOutcomePayload {
   status: TestVerificationOutcome;
@@ -242,6 +271,8 @@ export interface SetTestOutcomePayload {
    * (<= 1000 characters). It is not the decision `reason` code.
    */
   reason?: string | null;
+  /** Document values of your choice. Not allowed with `review`, or in a check that reads no document. */
+  document?: TestOutcomeDocument;
 }
 
 /** The decision statuses a webhook subscription can be limited to. */

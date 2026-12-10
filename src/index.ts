@@ -70,6 +70,7 @@ export type {
   ProofAgeConfig,
   Reauth,
   SetTestOutcomePayload,
+  TestOutcomeDocument,
   TestVerificationOutcome,
   UploadMediaPayload,
   Verification,

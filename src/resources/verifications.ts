@@ -208,6 +208,9 @@ export class VerificationResource {
    * integration's handling of each outcome can be tested end to end. The decision webhooks are
    * sent as for a real decision. Resolves to the verification, as `get()` does.
    *
+   * In a document check every outcome but `review` fills the document with made-up values; pass
+   * `data.document` to choose some of them yourself.
+   *
    * A live workspace throws a `ProofAgeError` with `code` `TEST_WORKSPACE_ONLY` (403); a
    * verification already in a final status throws a `ValidationError` with `code`
    * `INVALID_STATUS` (422). Never retried on a 5xx: the outcome may already be set.

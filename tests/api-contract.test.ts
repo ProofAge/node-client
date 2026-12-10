@@ -7,7 +7,13 @@ import {
   WEBHOOK_SUBSCRIPTION_STATUSES,
 } from '../src/types.js';
 import { describe, expect, expectTypeOf, it } from 'vitest';
-import type { ConsentInfo, Reauth, Verification, WebhookPayload } from '../src/types.js';
+import type {
+  ConsentInfo,
+  Reauth,
+  TestOutcomeDocument,
+  Verification,
+  WebhookPayload,
+} from '../src/types.js';
 
 interface OperationContract {
   method: string;
@@ -143,7 +149,7 @@ const OPERATIONS: Record<string, OperationContract> = {
   'verifications.setTestOutcome': {
     method: 'POST',
     path: '/verifications/{verification}/test-outcome',
-    request: ['status', 'reason'],
+    request: ['status', 'reason', 'document'],
     response: [
       'id',
       'external_id',
@@ -421,6 +427,32 @@ describe('API contract drift', () => {
     expect(TEST_VERIFICATION_OUTCOMES).toEqual(
       spec.components?.schemas?.SetTestVerificationOutcomeRequest?.properties?.status?.enum,
     );
+  });
+
+  it('types the test outcome document as the spec describes it', () => {
+    const properties = spec.components?.schemas?.SetTestVerificationOutcomeRequest?.properties?.document?.properties;
+    // A Record over the type's keys, so the compiler keeps this list equal to the interface.
+    const keys: Record<keyof TestOutcomeDocument, true> = {
+      type: true,
+      issuing_country: true,
+      issuing_subdivision: true,
+      first_name: true,
+      middle_name: true,
+      last_name: true,
+      date_of_birth: true,
+      gender: true,
+      nationality: true,
+      place_of_birth: true,
+      address: true,
+      document_number: true,
+      issue_date: true,
+      expiry_date: true,
+    };
+    expect(sorted(Object.keys(properties ?? {}))).toEqual(sorted(Object.keys(keys)));
+    expect(sorted(properties.type.enum.filter(Boolean))).toEqual(
+      sorted(['passport', 'id', 'driver_license', 'residence_permit', 'other']),
+    );
+    expect(sorted(properties.gender.enum.filter(Boolean))).toEqual(sorted(['F', 'M', 'X']));
   });
 
   it('the statuses a webhook subscription takes are the ones the API accepts', () => {
