@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProofAgeClient } from '../src/client.js';
-import { ProofAgeError } from '../src/errors.js';
+import { ProofAgeError, RateLimitError } from '../src/errors.js';
 
 /**
  * X-Timestamp and Idempotency-Key. The API accepts a timestamped request once, so every attempt,
@@ -474,5 +474,116 @@ describe('downloads, timeouts and frozen clocks', () => {
 
     expect(Date.now() - started).toBeLessThan(3000);
     expect(spy).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('the Retry-After cap and the wait it reports', () => {
+  const NOW = 1795049078000;
+  const cfg = { apiKey: 'pk', secretKey: 'sk', baseUrl: 'https://api.test.com', retryDelay: 1, clock: () => NOW };
+  const rateLimit = (headers: Record<string, string> = {}, body: unknown = { error: { code: 'RATE_LIMIT', message: 'slow' } }) =>
+    failure(429, body, headers);
+
+  it('reports an HTTP-date Retry-After as whole seconds from the client clock', async () => {
+    const date = new Date(NOW + 90_000).toUTCString();
+    const spy = vi.fn().mockResolvedValue(rateLimit({ 'Retry-After': date }));
+    vi.stubGlobal('fetch', spy);
+    const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 3 }).workspace().get().catch((e: unknown) => e)) as RateLimitError;
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect(error.retryAfter).toBe(90);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('treats a Retry-After that does not parse as absent', async () => {
+    for (const header of ['soon', '', '   ']) {
+      const spy = vi.fn(async () => rateLimit({ 'Retry-After': header }));
+      vi.stubGlobal('fetch', spy);
+      const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 2 }).workspace().get().catch((e: unknown) => e)) as RateLimitError;
+      expect(error).toBeInstanceOf(RateLimitError);
+      expect(error.retryAfter, header).toBeNull();
+      expect(spy, header).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('rounds a fractional Retry-After up to whole seconds', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(rateLimit({ 'Retry-After': '2.2' })));
+    const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 1 }).workspace().get().catch((e: unknown) => e)) as RateLimitError;
+    expect(error.retryAfter).toBe(3);
+  });
+
+  it.each([Number.NaN, -5])('falls back to 60 s for a cap of %s', async (cap) => {
+    const spy = vi.fn().mockResolvedValueOnce(rateLimit({ 'Retry-After': '61' }));
+    vi.stubGlobal('fetch', spy);
+    const error = await new ProofAgeClient({ ...cfg, retryAfterCap: cap }).workspace().get().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    const waited = vi
+      .fn()
+      .mockResolvedValueOnce(rateLimit({ 'Retry-After': '60' }))
+      .mockResolvedValueOnce(new Response('{"id":"ws"}', { status: 200 }));
+    vi.stubGlobal('fetch', waited);
+    const delay = vi.spyOn(ProofAgeClient.prototype as unknown as { delay: (ms: number) => Promise<void> }, 'delay').mockResolvedValue();
+    await new ProofAgeClient({ ...cfg, retryAfterCap: cap }).workspace().get();
+    expect(delay).toHaveBeenCalledWith(60_000);
+    expect(waited).toHaveBeenCalledTimes(2);
+  });
+
+  it('Infinity as the cap always waits', async () => {
+    const spy = vi
+      .fn()
+      .mockResolvedValueOnce(rateLimit({ 'Retry-After': '86400' }))
+      .mockResolvedValueOnce(new Response('{"id":"ws"}', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+    const delay = vi.spyOn(ProofAgeClient.prototype as unknown as { delay: (ms: number) => Promise<void> }, 'delay').mockResolvedValue();
+    await new ProofAgeClient({ ...cfg, retryAfterCap: Number.POSITIVE_INFINITY }).workspace().get();
+    expect(delay).toHaveBeenCalledWith(86_400_000);
+  });
+
+  it('a 429 on a media download carries retryAfter and is not retried', async () => {
+    const spy = vi.fn().mockResolvedValue(rateLimit({ 'Retry-After': '7' }));
+    vi.stubGlobal('fetch', spy);
+    const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 3 })
+      .verifications('v')
+      .downloadMedia('m')
+      .catch((e: unknown) => e)) as RateLimitError;
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect(error.retryAfter).toBe(7);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the cap from PROOFAGE_RETRY_AFTER_CAP', async () => {
+    vi.stubEnv('PROOFAGE_RETRY_AFTER_CAP', '5');
+    const spy = vi.fn().mockResolvedValueOnce(rateLimit({ 'Retry-After': '10' }));
+    vi.stubGlobal('fetch', spy);
+    const error = await new ProofAgeClient(cfg).workspace().get().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(RateLimitError);
+    expect(spy).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
+  });
+
+  it('the option wins over PROOFAGE_RETRY_AFTER_CAP', async () => {
+    vi.stubEnv('PROOFAGE_RETRY_AFTER_CAP', '5');
+    expect(new ProofAgeClient({ ...cfg, retryAfterCap: 120 }).getConfig().retryAfterCap).toBe(120);
+    vi.unstubAllEnvs();
+  });
+
+  it('retries a 429 that names any other code, when it sends no Retry-After', async () => {
+    const spy = vi
+      .fn()
+      .mockResolvedValueOnce(rateLimit({}, { error: { code: 'SOMETHING_NEW', message: 'slow' } }))
+      .mockResolvedValueOnce(new Response('{"id":"ws"}', { status: 200 }));
+    vi.stubGlobal('fetch', spy);
+    await new ProofAgeClient(cfg).workspace().get();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('raises REAUTH_RATE_LIMITED at once with no wait, even when a Retry-After is sent', async () => {
+    const spy = vi
+      .fn()
+      .mockResolvedValue(rateLimit({ 'Retry-After': '5' }, { error: { code: 'REAUTH_RATE_LIMITED', message: 'x' } }));
+    vi.stubGlobal('fetch', spy);
+    const error = (await new ProofAgeClient(cfg).workspace().get().catch((e: unknown) => e)) as RateLimitError;
+    expect(error.retryAfter).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });

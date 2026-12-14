@@ -19,6 +19,14 @@ export interface ProofAgeConfig {
   retryAttempts?: number;
   retryDelay?: number;
   /**
+   * The longest `Retry-After`, in seconds, a call waits out before it retries a 429 (and a
+   * `409 IDEMPOTENCY_KEY_IN_PROGRESS`). A longer wait throws a `RateLimitError` at once, carrying
+   * it in `retryAfter`. Default 60, or `PROOFAGE_RETRY_AFTER_CAP`. A value that is not a number
+   * or is negative falls back to 60; `Infinity` always waits. In code that serves a request, or a
+   * job with a short timeout, lower it or catch `RateLimitError` and use its `retryAfter`.
+   */
+  retryAfterCap?: number;
+  /**
    * For packages that wrap this client (e.g. a Shopify app): `<name>/<version>` tokens,
    * outermost wrapper first, sent ahead of this SDK's own token in `X-ProofAge-Sdk` —
    * `['shopify-app/1.4.0']` sends `X-ProofAge-Sdk: shopify-app/1.4.0 node/<version>`.

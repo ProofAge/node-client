@@ -80,7 +80,7 @@ function toNetworkError(cause: unknown, timedOut: boolean, timeoutMs: number): N
 
 /** Retry-After in milliseconds (delta-seconds or HTTP-date), or undefined when absent/unparseable. */
 function retryAfterMs(header: string | null, now: number = Date.now()): number | undefined {
-  if (!header) {
+  if (!header || header.trim() === '') {
     return undefined;
   }
   const seconds = Number(header.trim());
@@ -134,20 +134,13 @@ function assertValidIdempotencyKey(key: string): void {
   }
 }
 
-/** The longest `Retry-After` a call waits for in-process; a longer one is thrown at once. */
-const MAX_RETRY_AFTER_MS = 60_000;
+/** The longest `Retry-After`, in seconds, a call waits for in-process unless `retryAfterCap` says otherwise. */
+const DEFAULT_RETRY_AFTER_CAP = 60;
 
-/**
- * Whether a 429 is worth repeating. One that names `Retry-After` is, when the wait is within the
- * cap. Without it, only the per-minute limiter's `RATE_LIMIT` (or a body that names no code)
- * is: a code such as `REAUTH_RATE_LIMITED` clears over 24 hours, so a retry cannot help.
- */
-function retryable429(retryAfter: number | undefined, text: string): boolean {
-  if (retryAfter !== undefined) {
-    return retryAfter <= MAX_RETRY_AFTER_MS;
-  }
-  const code = parseErrorBody(text).errorData?.code;
-  return code === undefined || code === 'RATE_LIMIT';
+/** `retryAfterCap` as the client uses it: a bad value (NaN, negative) falls back to 60; Infinity always waits. */
+function resolveRetryAfterCap(option: number | undefined): number {
+  const value = option ?? envFloat('PROOFAGE_RETRY_AFTER_CAP');
+  return value === undefined || Number.isNaN(value) || value < 0 ? DEFAULT_RETRY_AFTER_CAP : value;
 }
 
 /**
@@ -226,6 +219,11 @@ function envStr(key: string): string | undefined {
   return typeof process !== 'undefined' ? process.env[key] : undefined;
 }
 
+function envFloat(key: string): number | undefined {
+  const v = envStr(key)?.trim();
+  return v === undefined || v === '' ? undefined : Number(v);
+}
+
 function envInt(key: string): number | undefined {
   const v = envStr(key);
   if (v === undefined || v === '') return undefined;
@@ -235,7 +233,7 @@ function envInt(key: string): number | undefined {
 
 export class ProofAgeClient {
   private readonly config: Required<
-    Pick<ProofAgeConfig, 'apiKey' | 'secretKey' | 'baseUrl' | 'version' | 'timeout' | 'retryAttempts' | 'retryDelay'>
+    Pick<ProofAgeConfig, 'apiKey' | 'secretKey' | 'baseUrl' | 'version' | 'timeout' | 'retryAttempts' | 'retryDelay' | 'retryAfterCap'>
   >;
 
   /** Milliseconds since the epoch; read on every attempt to stamp `X-Timestamp`. */
@@ -257,7 +255,8 @@ export class ProofAgeClient {
    * Create a client configured entirely from environment variables.
    * Uses the same env names as the Laravel package (config/proofage.php):
    *   PROOFAGE_API_KEY, PROOFAGE_SECRET_KEY, PROOFAGE_BASE_URL,
-   *   PROOFAGE_VERSION, PROOFAGE_TIMEOUT, PROOFAGE_RETRY_ATTEMPTS, PROOFAGE_RETRY_DELAY
+   *   PROOFAGE_VERSION, PROOFAGE_TIMEOUT, PROOFAGE_RETRY_ATTEMPTS, PROOFAGE_RETRY_DELAY,
+   *   PROOFAGE_RETRY_AFTER_CAP
    */
   static fromEnv(overrides: Partial<ProofAgeConfig> = {}): ProofAgeClient {
     return new ProofAgeClient(overrides);
@@ -284,6 +283,7 @@ export class ProofAgeClient {
       timeout: config.timeout ?? envInt('PROOFAGE_TIMEOUT') ?? 30_000,
       retryAttempts: config.retryAttempts ?? envInt('PROOFAGE_RETRY_ATTEMPTS') ?? 3,
       retryDelay: config.retryDelay ?? envInt('PROOFAGE_RETRY_DELAY') ?? 1000,
+      retryAfterCap: resolveRetryAfterCap(config.retryAfterCap),
     };
 
     this.clock = config.clock ?? Date.now;
@@ -536,7 +536,8 @@ export class ProofAgeClient {
    * - A POST (or other method) that carries an Idempotency-Key is safe to repeat, so it is retried
    *   like a GET, and also on `409 IDEMPOTENCY_KEY_IN_PROGRESS` (the first attempt is still
    *   running), honouring `Retry-After`. Every attempt sends the same key.
-   * - POST (and any other non-idempotent method) without a key: retried only on 429 — the rate limiter
+   * - POST (and any other non-idempotent method) without a key: retried only on 429 (any code but
+   *   `REAUTH_RATE_LIMITED`, with or without `Retry-After`) — the rate limiter
    *   refuses before anything runs — and on network errors raised before the request was sent
    *   (DNS failure, connection refused). A 5xx, a timeout or a dropped connection may mean
    *   the server already acted (created a verification, stored an upload), so those throw.
@@ -549,8 +550,9 @@ export class ProofAgeClient {
    * Each attempt calls `prepare()` for its headers and body, so `X-Timestamp` and the signature
    * are fresh every time.
    *
-   * A 429 waits for its `Retry-After` when the API sends one (more than 60 s is thrown at once),
-   * else the linear backoff; `REAUTH_RATE_LIMITED` is thrown at once, as waiting does not clear it.
+   * A 429 waits for its `Retry-After` when the API sends one and it is within `retryAfterCap`
+   * (a longer one is thrown at once), else the linear backoff, on every method;
+   * `REAUTH_RATE_LIMITED` is thrown at once, as waiting does not clear it.
    */
   private async sendWithRetry(
     method: string,
@@ -658,14 +660,24 @@ export class ProofAgeClient {
         hasIdempotencyKey && res.status === 409 && parseErrorBody(rawText).errorData?.code === IDEMPOTENCY_IN_PROGRESS;
 
       const retryAfter =
-        res.status === 429 || inProgress ? retryAfterMs(res.headers.get('retry-after')) : undefined;
+        res.status === 429 || inProgress
+          ? retryAfterMs(res.headers.get('retry-after'), this.clock() + this.clockOffsetMs)
+          : undefined;
+      const capMs = this.config.retryAfterCap * 1000;
 
-      if (inProgress && !isLastAttempt && (retryAfter === undefined || retryAfter <= MAX_RETRY_AFTER_MS)) {
+      if (inProgress && !isLastAttempt && (retryAfter === undefined || retryAfter <= capMs)) {
         await this.delay(retryAfter ?? backoff);
         continue;
       }
 
-      if (retryableStatus && !isLastAttempt && (res.status !== 429 || retryable429(retryAfter, rawText))) {
+      // A 429 is waited out on every method: `Retry-After` when it is within the cap, the backoff
+      // when there is none. `REAUTH_RATE_LIMITED` clears over 24 hours, so waiting cannot help.
+      const retryable429 =
+        res.status === 429 &&
+        parseErrorBody(rawText).errorData?.code !== REAUTH_RATE_LIMITED &&
+        (retryAfter === undefined || retryAfter <= capMs);
+
+      if (!isLastAttempt && (res.status === 429 ? retryable429 : retryableStatus)) {
         const wait = retryAfter ?? backoff;
         await this.delay(wait);
         continue;
