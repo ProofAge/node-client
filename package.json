@@ -36,6 +36,7 @@
     "sync-spec": "node scripts/sync-spec.mjs && node scripts/sync-standard.mjs && node scripts/generate-facts.mjs",
     "generate": "node scripts/generate-facts.mjs",
     "sync-standard": "node scripts/sync-standard.mjs",
+    "check-drift": "node scripts/check-drift.mjs",
     "check-release": "node scripts/check-release.mjs",
     "version": "node scripts/sync-version.mjs && git add src/version.ts"
   },

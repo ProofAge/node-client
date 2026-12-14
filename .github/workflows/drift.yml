@@ -1,0 +1,22 @@
+name: drift
+
+# Weekly: is the bundled spec still the published one, and the vendored standard still the
+# latest released one? A run that was not started by hand never pushes anything.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/check-drift.mjs
