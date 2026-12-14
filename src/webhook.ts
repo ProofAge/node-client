@@ -1,6 +1,7 @@
-import { constantTimeEqual, hmacSha256Hex } from './crypto.js';
+import { constantTimeEqual, hmacSha256Hex, randomUuid } from './crypto.js';
 import { WebhookVerificationError, type WebhookVerificationErrorCode } from './errors.js';
-import type { WebhookPayload } from './types.js';
+import type { Reason } from './reasons.js';
+import type { VerificationStatus, WebhookEvent, WebhookPayload } from './types.js';
 
 function envStr(key: string): string | undefined {
   return typeof process !== 'undefined' ? process.env[key] : undefined;
@@ -156,6 +157,8 @@ export interface HandleWebhookOptions {
 export interface HandleWebhookResult {
   verified: boolean;
   payload: WebhookPayload | null;
+  /** The event, set when `verified` and the body is a JSON object; null otherwise. */
+  delivery: WebhookDelivery | null;
   error: string | null;
 }
 
@@ -172,7 +175,7 @@ export async function handleWebhook(request: Request, options: HandleWebhookOpti
   const rawBody = await readBodyUpTo(request, maxBodyBytes);
 
   if (rawBody === null) {
-    return { verified: false, payload: null, error: `${PAYLOAD_TOO_LARGE}: the webhook body is too large` };
+    return { verified: false, payload: null, delivery: null, error: `${PAYLOAD_TOO_LARGE}: the webhook body is too large` };
   }
 
   try {
@@ -187,14 +190,15 @@ export async function handleWebhook(request: Request, options: HandleWebhookOpti
     });
   } catch (e) {
     const reason = e instanceof WebhookVerificationError ? `${e.code}: ${e.message}` : 'verification failed';
-    return { verified: false, payload: null, error: reason };
+    return { verified: false, payload: null, delivery: null, error: reason };
   }
 
   try {
     const payload = rawBody ? (JSON.parse(rawBody) as WebhookPayload) : null;
-    return { verified: true, payload, error: null };
+    const delivery = isJsonObject(payload) ? deliveryOf(payload, headerValue(request.headers, 'x-proofage-webhook-delivery-id')) : null;
+    return { verified: true, payload, delivery, error: null };
   } catch {
-    return { verified: false, payload: null, error: 'Invalid JSON body' };
+    return { verified: false, payload: null, delivery: null, error: 'Invalid JSON body' };
   }
 }
 
@@ -245,13 +249,13 @@ async function readBodyUpTo(request: Request, max: number): Promise<string | nul
  *
  * @example
  * // Next.js App Router — entire route in one line:
- * export const POST = webhookHandler(async (payload) => {
- *   if (payload.event === 'data.updated') return; // corrected document fields, not a decision
+ * export const POST = webhookHandler(async (payload, delivery) => {
+ *   if (delivery.event === 'data.updated') return; // corrected document fields, not a decision
  *   console.log('Verified:', payload.verification_id, payload.status);
  * });
  */
 export function webhookHandler(
-  onVerified: (payload: WebhookPayload) => void | Promise<void>,
+  onVerified: (payload: WebhookPayload, delivery: WebhookDelivery) => void | Promise<void>,
   options: HandleWebhookOptions = {},
 ): (request: Request) => Promise<Response> {
   return async (request: Request): Promise<Response> => {
@@ -264,8 +268,13 @@ export function webhookHandler(
       return new Response(null, { status });
     }
 
+    if (result.delivery === null) {
+      // Signed, but a JSON value that is not an object (an array, a string): not a webhook.
+      return new Response(null, { status: 400 });
+    }
+
     try {
-      await onVerified(result.payload);
+      await onVerified(result.payload, result.delivery);
     } catch {
       return new Response(null, { status: 500 });
     }
@@ -281,4 +290,130 @@ export function generateWebhookSignature(payload: Record<string, unknown>, secre
   const jsonPayload = JSON.stringify(payload);
   const signaturePayload = `${timestamp}.${jsonPayload}`;
   return hmacSha256Hex(secret, signaturePayload);
+}
+
+/** The headers of a request as a framework gives them: web `Headers`, or a plain object (Node's `IncomingMessage.headers`). */
+export type WebhookHeaders = Headers | Record<string, string | string[] | null | undefined>;
+
+export interface VerifyWebhookInput {
+  /** The raw request body, exactly as received. */
+  rawBody: string;
+  headers: WebhookHeaders;
+  /** Falls back to PROOFAGE_SECRET_KEY env var. */
+  secretKey?: string;
+  /** Falls back to PROOFAGE_API_KEY env var. */
+  apiKey?: string;
+  /** Seconds. Falls back to PROOFAGE_WEBHOOK_TOLERANCE env var, then 300. */
+  tolerance?: number;
+}
+
+/** A verified webhook: what happened, to which verification, and the delivery it came in. */
+export interface WebhookDelivery {
+  /** `X-ProofAge-Webhook-Delivery-Id`, or null when the header is absent. Not covered by the signature. */
+  deliveryId: string | null;
+  verificationId: string;
+  /** `status.updated` when the payload has no `event`. Dispatch on it first: `data.updated` is not a decision. */
+  event: WebhookEvent;
+  status: VerificationStatus;
+  reason: Reason | null;
+  payload: WebhookPayload;
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * One header, whatever the letter case of its name, from a `Headers` or a plain object. Duplicate
+ * values (an array) are read as one string joined by ", ", the way Node coalesces them, so a
+ * repeated signature never matches.
+ */
+function headerValue(headers: WebhookHeaders, name: string): string | null {
+  if (typeof (headers as Headers).get === 'function') {
+    return (headers as Headers).get(name);
+  }
+  for (const [key, value] of Object.entries(headers as Record<string, unknown>)) {
+    if (key.toLowerCase() !== name) {
+      continue;
+    }
+    if (typeof value === 'string') {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      const strings = value.filter((v): v is string => typeof v === 'string');
+      return strings.length === 0 ? null : strings.join(', ');
+    }
+    return null;
+  }
+  return null;
+}
+
+function deliveryOf(payload: WebhookPayload, rawDeliveryId: string | null): WebhookDelivery {
+  const event = typeof payload.event === 'string' && payload.event !== '' ? payload.event : 'status.updated';
+  return {
+    deliveryId: typeof rawDeliveryId === 'string' && rawDeliveryId !== '' ? rawDeliveryId : null,
+    verificationId: payload.verification_id,
+    event,
+    status: payload.status,
+    reason: typeof payload.reason === 'string' ? payload.reason : null,
+    payload,
+  };
+}
+
+/**
+ * Verifies a webhook and returns the event. Synchronous: it never returns a promise, so it cannot be used without its result. Throws `WebhookVerificationError` for a bad signature, timestamp or key,
+ * and `INVALID_PAYLOAD` for a signed body that is not a JSON object.
+ */
+export function verifyWebhook(input: VerifyWebhookInput): WebhookDelivery {
+  verifyWebhookSignature({
+    rawBody: input.rawBody,
+    signature: headerValue(input.headers, 'x-hmac-signature'),
+    timestamp: headerValue(input.headers, 'x-timestamp'),
+    authClient: headerValue(input.headers, 'x-auth-client'),
+    secretKey: input.secretKey,
+    apiKey: input.apiKey,
+    tolerance: input.tolerance,
+  });
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input.rawBody);
+  } catch {
+    parsed = undefined;
+  }
+  if (!isJsonObject(parsed)) {
+    throw new WebhookVerificationError('INVALID_PAYLOAD', 'The webhook body is not a JSON object', 400);
+  }
+  return deliveryOf(parsed as unknown as WebhookPayload, headerValue(input.headers, 'x-proofage-webhook-delivery-id'));
+}
+
+export interface BuildSignedWebhookInput {
+  payload: WebhookPayload | Record<string, unknown>;
+  secretKey: string;
+  apiKey: string;
+  /** Unix seconds. Defaults to now. */
+  timestamp?: number;
+  /** Defaults to a new UUID v4. */
+  deliveryId?: string;
+}
+
+export interface SignedWebhook {
+  body: string;
+  headers: Record<string, string>;
+}
+
+/** For tests: the request ProofAge would send for `payload`. The signature covers exactly the bytes of `body`. */
+export function buildSignedWebhook(input: BuildSignedWebhookInput): SignedWebhook {
+  const body = JSON.stringify(input.payload);
+  const timestamp = input.timestamp ?? Math.floor(Date.now() / 1000);
+  return {
+    body,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-HMAC-Signature': generateExpectedSignature(body, timestamp, input.secretKey),
+      'X-Timestamp': String(timestamp),
+      'X-Auth-Client': input.apiKey,
+      'X-ProofAge-Webhook-Delivery-Id': input.deliveryId ?? randomUuid(),
+    },
+  };
 }

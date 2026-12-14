@@ -30,13 +30,24 @@ export {
 } from './hmac.js';
 export type { QueryValue } from './hmac.js';
 export {
+  buildSignedWebhook,
   DEFAULT_WEBHOOK_MAX_BODY_BYTES,
   generateWebhookSignature,
   handleWebhook,
+  verifyWebhook,
   verifyWebhookSignature,
   webhookHandler,
 } from './webhook.js';
-export type { HandleWebhookOptions, HandleWebhookResult, VerifyWebhookSignatureInput } from './webhook.js';
+export type {
+  BuildSignedWebhookInput,
+  HandleWebhookOptions,
+  HandleWebhookResult,
+  SignedWebhook,
+  VerifyWebhookInput,
+  VerifyWebhookSignatureInput,
+  WebhookDelivery,
+  WebhookHeaders,
+} from './webhook.js';
 export {
   BLOCK_FACE_REASON_CODES,
   ERASURE_REASON_CODES,

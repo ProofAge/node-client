@@ -10,6 +10,7 @@
  */
 import {
   AuthenticationError,
+  buildSignedWebhook,
   generateHmacSignature,
   generateHmacSignatureForFiles,
   generateWebhookSignature,
@@ -17,6 +18,7 @@ import {
   ProofAgeError,
   SDK_VERSION,
   ValidationError,
+  verifyWebhook,
   verifyWebhookSignature,
   webhookHandler,
   withQuery,
@@ -129,6 +131,19 @@ async function checkWebhooks(report, apiKey, secretKey) {
       threw = true;
     }
     check(threw, 'a tampered body was accepted');
+  });
+
+  await step(report, 'buildSignedWebhook makes a delivery verifyWebhook accepts, with its delivery id', () => {
+    const built = buildSignedWebhook({
+      payload: { verification_id: 'v-runtime', status: 'approved', reason: null, external_metadata: { note: 'Jürgen 🙂 a/b' } },
+      secretKey,
+      apiKey,
+      deliveryId: 'delivery-runtime',
+    });
+    const delivery = verifyWebhook({ rawBody: built.body, headers: new Headers(built.headers), secretKey, apiKey });
+    check(delivery.deliveryId === 'delivery-runtime', `delivery id was ${delivery.deliveryId}`);
+    check(delivery.event === 'status.updated', `a payload without event read as ${delivery.event}`);
+    check(delivery.verificationId === 'v-runtime', 'the verification id was lost');
   });
 
   await step(report, 'webhookHandler answers 200 to a signed delivery and 401 to a forged one', async () => {

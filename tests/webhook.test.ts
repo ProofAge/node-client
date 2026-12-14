@@ -1,6 +1,14 @@
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { WebhookVerificationError } from '../src/errors.js';
-import { generateWebhookSignature, handleWebhook, verifyWebhookSignature, webhookHandler } from '../src/webhook.js';
+import { hmacSha256Hex } from '../src/crypto.js';
+import { ProofAgeError, WebhookVerificationError } from '../src/errors.js';
+import {
+  buildSignedWebhook,
+  generateWebhookSignature,
+  handleWebhook,
+  verifyWebhook,
+  verifyWebhookSignature,
+  webhookHandler,
+} from '../src/webhook.js';
 
 describe('verifyWebhookSignature', () => {
   const secretKey = 'sk_test_12345678901234567890123456789012345678901234567890';
@@ -621,5 +629,123 @@ describe('webhook size limits', () => {
     const handler = webhookHandler(async () => {}, { secretKey, apiKey, maxBodyBytes: 10 });
     const res = await handler(signedRequest(JSON.stringify({ verification_id: 'v1', status: 'approved' })));
     expect(res.status).toBe(413);
+  });
+});
+
+describe('verifyWebhook and buildSignedWebhook', () => {
+  const secretKey = 'sk_test_12345678901234567890123456789012345678901234567890';
+  const apiKey = 'pk_test_12345678901234567890123456789012345678901234567890';
+  const payload = { verification_id: 'v1', event: 'status.updated', status: 'approved', reason: null, timestamp: '2026-01-01T00:00:00Z' };
+  const verify = (rawBody: string, headers: Record<string, string | string[] | undefined>) =>
+    verifyWebhook({ rawBody, headers, secretKey, apiKey });
+
+  function signed(body: string, extra: Record<string, string> = {}): Record<string, string> {
+    const ts = Math.floor(Date.now() / 1000);
+    return {
+      'x-hmac-signature': hmacSha256Hex(secretKey, `${ts}.${body}`),
+      'x-timestamp': String(ts),
+      'x-auth-client': apiKey,
+      ...extra,
+    };
+  }
+
+  it.each(['[]', '"text"', 'null', '1', '', 'not json'])('a signed body %j is refused as INVALID_PAYLOAD, not a SyntaxError', (body) => {
+    let error: unknown;
+    try {
+      verify(body, signed(body));
+    } catch (e) {
+      error = e;
+    }
+    expect(error).toBeInstanceOf(WebhookVerificationError);
+    expect(error).toBeInstanceOf(ProofAgeError);
+    expect((error as WebhookVerificationError).code).toBe('INVALID_PAYLOAD');
+    expect((error as WebhookVerificationError).httpStatus).toBe(400);
+  });
+
+  it("reads the headers of a Node IncomingMessage", () => {
+    const body = JSON.stringify(payload);
+    const delivery = verify(body, { ...signed(body), 'x-proofage-webhook-delivery-id': ['d-1'], host: 'example.test' });
+    expect(delivery.deliveryId).toBe('d-1');
+    expect(delivery.verificationId).toBe('v1');
+  });
+
+  it('reads web Headers', () => {
+    const body = JSON.stringify(payload);
+    const delivery = verifyWebhook({ rawBody: body, headers: new Headers(signed(body, { 'X-ProofAge-Webhook-Delivery-Id': 'd-2' })), secretKey, apiKey });
+    expect(delivery.deliveryId).toBe('d-2');
+  });
+
+  it('a delivery id that is not a non-empty string is null', () => {
+    const body = JSON.stringify(payload);
+    expect(verify(body, { ...signed(body), 'x-proofage-webhook-delivery-id': '' }).deliveryId).toBeNull();
+    expect(verify(body, signed(body)).deliveryId).toBeNull();
+  });
+
+  it('a signature repeated into an array is refused as INVALID_SIGNATURE', () => {
+    const body = JSON.stringify(payload);
+    const headers = signed(body);
+    expect(() => verify(body, { ...headers, 'x-hmac-signature': [headers['x-hmac-signature']!, headers['x-hmac-signature']!] })).toThrow(
+      expect.objectContaining({ code: 'INVALID_SIGNATURE' }),
+    );
+  });
+
+  it('a payload without event is read as status.updated, and the raw payload is left as sent', () => {
+    const { event: _event, ...without } = payload;
+    const body = JSON.stringify(without);
+    const delivery = verify(body, signed(body));
+    expect(delivery.event).toBe('status.updated');
+    expect(delivery.payload.event).toBeUndefined();
+  });
+
+  it('handleWebhook returns the delivery and webhookHandler passes it to the callback', async () => {
+    const built = buildSignedWebhook({ payload, secretKey, apiKey, deliveryId: 'd-3' });
+    const request = () => new Request('http://localhost/webhook', { method: 'POST', headers: built.headers, body: built.body });
+    const result = await handleWebhook(request(), { secretKey, apiKey });
+    expect(result.verified).toBe(true);
+    expect(result.delivery?.deliveryId).toBe('d-3');
+    expect(result.delivery?.payload).toEqual(payload);
+
+    const seen: Array<[unknown, unknown]> = [];
+    const response = await webhookHandler((p, d) => {
+      seen.push([p, d.deliveryId]);
+    }, { secretKey, apiKey })(request());
+    expect(response.status).toBe(200);
+    expect(seen).toEqual([[payload, 'd-3']]);
+  });
+
+  it('webhookHandler answers 400 to a signed body that is not a JSON object', async () => {
+    const built = buildSignedWebhook({ payload: [] as never, secretKey, apiKey });
+    const seen = vi.fn();
+    const response = await webhookHandler(seen, { secretKey, apiKey })(
+      new Request('http://localhost/webhook', { method: 'POST', headers: built.headers, body: built.body }),
+    );
+    expect(response.status).toBe(400);
+    expect(seen).not.toHaveBeenCalled();
+  });
+
+  it('buildSignedWebhook signs what it returns for a payload with U+2028, an emoji and a slash', () => {
+    const odd = { ...payload, external_metadata: { note: 'a b 🙂 https://example.com/x' } };
+    const built = buildSignedWebhook({ payload: odd, secretKey, apiKey });
+    const delivery = verifyWebhook({ rawBody: built.body, headers: built.headers, secretKey, apiKey });
+    expect(JSON.parse(built.body)).toEqual(odd);
+    expect(delivery.payload).toEqual(odd);
+    expect(built.body).toContain('https://example.com/x');
+  });
+
+  it('buildSignedWebhook makes up a UUID v4 delivery id and sets exactly the five headers', () => {
+    const built = buildSignedWebhook({ payload, secretKey, apiKey, timestamp: 1795049078 });
+    expect(Object.keys(built.headers).sort()).toEqual(
+      ['Content-Type', 'X-Auth-Client', 'X-HMAC-Signature', 'X-ProofAge-Webhook-Delivery-Id', 'X-Timestamp'].sort(),
+    );
+    expect(built.headers['X-ProofAge-Webhook-Delivery-Id']).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(built.headers['X-Timestamp']).toBe('1795049078');
+  });
+
+  it('buildSignedWebhook output makes a Request that webhookHandler answers 200 to', async () => {
+    const built = buildSignedWebhook({ payload, secretKey, apiKey });
+    const response = await webhookHandler(() => undefined, { secretKey, apiKey })(
+      new Request('http://localhost/webhook', { method: 'POST', headers: built.headers, body: built.body }),
+    );
+    expect(response.status).toBe(200);
   });
 });

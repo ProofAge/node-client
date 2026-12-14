@@ -149,7 +149,8 @@ export type WebhookVerificationErrorCode =
   | 'INVALID_AUTH_CLIENT'
   | 'TIMESTAMP_TOO_OLD'
   | 'INVALID_SIGNATURE'
-  | 'PAYLOAD_TOO_LARGE';
+  | 'PAYLOAD_TOO_LARGE'
+  | 'INVALID_PAYLOAD';
 
 /** A webhook that failed verification. `httpStatus` is the status to answer ProofAge with. */
 export class WebhookVerificationError extends ProofAgeError {
