@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProofAgeClient } from '../src/client.js';
-import { AuthenticationError, ProofAgeError, ValidationError } from '../src/errors.js';
+import { AuthenticationError, NetworkError, ProofAgeError, ValidationError } from '../src/errors.js';
 import type { SetTestOutcomePayload, UploadMediaPayload } from '../src/types.js';
 
 function mockFetch(status: number, body: unknown) {
@@ -415,7 +415,9 @@ describe('ProofAgeClient', () => {
     vi.stubGlobal('fetch', spy);
 
     const client = new ProofAgeClient({ ...baseConfig, retryAttempts: 2, retryDelay: 1 });
-    await expect(client.workspace().get()).rejects.toThrow(TypeError);
+    const error = await client.workspace().get().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect((error as NetworkError).cause).toBeInstanceOf(TypeError);
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
@@ -780,14 +782,20 @@ describe('retry policy', () => {
       throw new DOMException('This operation was aborted', 'AbortError');
     });
     vi.stubGlobal('fetch', spy);
-    await expect(new ProofAgeClient(baseConfig).verifications('v').submit()).rejects.toThrow('aborted');
+    const error = await new ProofAgeClient(baseConfig).verifications('v').submit().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect((error as NetworkError).message).toContain('aborted');
+    expect((error as NetworkError).cause).toBeInstanceOf(DOMException);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry a POST without an Idempotency-Key whose connection dropped mid-request', async () => {
     const spy = vi.fn().mockRejectedValue(networkError('ECONNRESET'));
     vi.stubGlobal('fetch', spy);
-    await expect(new ProofAgeClient(baseConfig).verifications('v').submit()).rejects.toThrow('fetch failed');
+    const error = await new ProofAgeClient(baseConfig).verifications('v').submit().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NetworkError);
+    expect((error as NetworkError).message).toContain('fetch failed');
+    expect((error as NetworkError).cause).toBeInstanceOf(TypeError);
     expect(spy).toHaveBeenCalledTimes(1);
   });
 

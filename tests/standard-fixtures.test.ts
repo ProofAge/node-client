@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { casesOf, fixturePaths, loadFixture, loadManifest } from './standard/fixtures.js';
 import { PENDING_KINDS, RUNNERS, runCase, SKIPPED_KINDS } from './standard/registry.js';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 const manifest = loadManifest();
 const manifestKinds = [...new Set(Object.values(manifest.files).flatMap((entry) => entry.kinds ?? []))];

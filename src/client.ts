@@ -1,4 +1,16 @@
-import { AuthenticationError, ProofAgeError, ValidationError } from './errors.js';
+import {
+  AuthenticationError,
+  BadRequestError,
+  ConflictError,
+  NetworkError,
+  NotFoundError,
+  PaymentRequiredError,
+  PermissionError,
+  ProofAgeError,
+  RateLimitError,
+  ServerError,
+  ValidationError,
+} from './errors.js';
 import {
   generateHmacSignature,
   generateHmacSignatureForFiles,
@@ -54,8 +66,20 @@ function failedBeforeSending(e: unknown): boolean {
   return NEVER_SENT_ERROR_CODES.has(errorCode(cause) ?? '');
 }
 
+/**
+ * A failure below HTTP as the caller sees it: the runtime's own error stays as the cause. Retry
+ * decisions are made on the original error, before this wraps it.
+ */
+function toNetworkError(cause: unknown, timedOut: boolean, timeoutMs: number): NetworkError {
+  if (timedOut) {
+    return new NetworkError(`Request timed out after ${timeoutMs} ms`, { cause });
+  }
+  const detail = cause instanceof Error ? cause.message : String(cause);
+  return new NetworkError(`Network error: ${detail}`, { cause });
+}
+
 /** Retry-After in milliseconds (delta-seconds or HTTP-date), or undefined when absent/unparseable. */
-function retryAfterMs(header: string | null): number | undefined {
+function retryAfterMs(header: string | null, now: number = Date.now()): number | undefined {
   if (!header) {
     return undefined;
   }
@@ -65,7 +89,7 @@ function retryAfterMs(header: string | null): number | undefined {
   }
   const date = Date.parse(header);
   if (Number.isFinite(date)) {
-    return Math.max(0, date - Date.now());
+    return Math.max(0, date - now);
   }
   return undefined;
 }
@@ -78,6 +102,9 @@ const TIMESTAMP_OUT_OF_RANGE = 'TIMESTAMP_OUT_OF_RANGE';
 
 /** Added to a wait for the next second, because a Node timer can fire a millisecond early. */
 const SECOND_WAIT_MARGIN_MS = 50;
+
+/** Error code of a 429 that clears over 24 hours, so a wait does not help. */
+const REAUTH_RATE_LIMITED = 'REAUTH_RATE_LIMITED';
 
 /** Error code of a 401 that says this exact signature was already used. */
 const REPLAYED_REQUEST = 'REPLAYED_REQUEST';
@@ -461,26 +488,34 @@ export class ProofAgeClient {
       const timer = setTimeout(() => controller.abort(), this.config.timeout);
 
       try {
-        const res = await fetch(url, {
-          method,
-          headers: {
-            ...this.identificationHeaders,
-            'X-API-Key': this.config.apiKey,
-            'X-Timestamp': timestamp,
-            'X-HMAC-Signature': signature,
-            Accept: DOWNLOAD_ACCEPT,
-          },
-          signal: controller.signal,
-        });
+        let res: Response;
+        let text = '';
+        try {
+          res = await fetch(url, {
+            method,
+            headers: {
+              ...this.identificationHeaders,
+              'X-API-Key': this.config.apiKey,
+              'X-Timestamp': timestamp,
+              'X-HMAC-Signature': signature,
+              Accept: DOWNLOAD_ACCEPT,
+            },
+            signal: controller.signal,
+          });
+          if (!res.ok) {
+            text = await res.text();
+          }
+        } catch (e) {
+          throw toNetworkError(e, controller.signal.aborted, this.config.timeout);
+        }
 
         if (!res.ok) {
-          const text = await res.text();
           if (!skewResent && this.learnClockOffset(res.status, res.headers, text)) {
             // A clock more than 300 s off: resend once with the corrected time.
             skewResent = true;
             continue;
           }
-          this.throwForParsedErrorResponse(res.status, text);
+          this.throwForParsedErrorResponse(res.status, text, res.headers.get('retry-after'));
         }
 
         if (!res.body) {
@@ -542,7 +577,8 @@ export class ProofAgeClient {
       // The timeout covers the request itself, not the wait for a new second above.
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.config.timeout);
-      let res: Response;
+      let res: Response | undefined;
+      let rawText: string;
       try {
         res = await fetch(url, {
           method,
@@ -550,19 +586,20 @@ export class ProofAgeClient {
           body,
           signal: controller.signal,
         });
+        clearTimeout(timer);
+        rawText = await res.text();
       } catch (e) {
         clearTimeout(timer);
         lastError = e;
-        const retryable = idempotent || failedBeforeSending(e);
+        // A body that breaks off after the headers may have been acted on: only a failure
+        // before any response is judged by whether the request could have left.
+        const retryable = idempotent || (res === undefined && failedBeforeSending(e));
         if (retryable && !isLastAttempt) {
           await this.delay(backoff);
           continue;
         }
-        throw e;
+        throw toNetworkError(e, controller.signal.aborted, this.config.timeout);
       }
-      clearTimeout(timer);
-
-      const rawText = await res.text();
 
       if (res.ok) {
         const status = res.status;
@@ -634,29 +671,56 @@ export class ProofAgeClient {
         continue;
       }
 
-      this.throwForParsedErrorResponse(res.status, rawText);
+      this.throwForParsedErrorResponse(res.status, rawText, res.headers.get('retry-after'));
     }
 
-    throw lastError instanceof Error ? lastError : new Error(String(lastError));
+    throw toNetworkError(lastError, false, this.config.timeout);
   }
 
   private delay(ms: number): Promise<void> {
     return new Promise((r) => setTimeout(r, ms));
   }
 
-  private throwForParsedErrorResponse(status: number, text: string): never {
+  /**
+   * Whole seconds from a `Retry-After` header (delta-seconds, or an HTTP date measured against
+   * this client's clock), rounded up; null when absent or unparseable.
+   */
+  private retryAfterSeconds(header: string | null): number | null {
+    const ms = retryAfterMs(header, this.clock() + this.clockOffsetMs);
+    return ms === undefined ? null : Math.ceil(ms / 1000);
+  }
+
+  private throwForParsedErrorResponse(status: number, text: string, retryAfterHeader: string | null = null): never {
     const { message: parsedMessage, errorData, errors } = parseErrorBody(text);
     const snippet = text.length > 200 ? `${text.slice(0, 200)}…` : text;
     const message = parsedMessage ?? (snippet ? `HTTP ${status}: ${snippet}` : `HTTP ${status}`);
     const options = { responseBody: text, errorData };
 
-    if (status === 401) {
-      throw new AuthenticationError(message, status, options);
+    switch (status) {
+      case 400:
+        throw new BadRequestError(message, status, options);
+      case 401:
+        throw new AuthenticationError(message, status, options);
+      case 402:
+        throw new PaymentRequiredError(message, status, options);
+      case 403:
+        throw new PermissionError(message, status, options);
+      case 404:
+        throw new NotFoundError(message, status, options);
+      case 409:
+        throw new ConflictError(message, status, options);
+      case 422:
+        throw new ValidationError(message, status, errors, options);
+      case 429: {
+        // REAUTH_RATE_LIMITED clears over 24 hours: it carries no wait.
+        const wait = errorData?.code === REAUTH_RATE_LIMITED ? null : this.retryAfterSeconds(retryAfterHeader);
+        throw new RateLimitError(message, status, wait, options);
+      }
+      default:
+        if (status >= 500 && status <= 599) {
+          throw new ServerError(message, status, options);
+        }
+        throw new ProofAgeError(message, status, options);
     }
-    if (status === 422) {
-      throw new ValidationError(message, status, errors, options);
-    }
-
-    throw new ProofAgeError(message, status, options);
   }
 }

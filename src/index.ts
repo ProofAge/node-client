@@ -2,7 +2,15 @@ export { ProofAgeClient } from './client.js';
 export type { RequestOptions } from './client.js';
 export {
   AuthenticationError,
+  BadRequestError,
+  ConflictError,
+  NetworkError,
+  NotFoundError,
+  PaymentRequiredError,
+  PermissionError,
   ProofAgeError,
+  RateLimitError,
+  ServerError,
   ValidationError,
   WebhookVerificationError,
 } from './errors.js';
