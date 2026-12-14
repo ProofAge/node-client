@@ -38,15 +38,7 @@ try {
     origin = process.env.PROOFAGE_STANDARD_SRC;
     liveManifest = await readSource(origin, 'manifest.json');
   } else {
-    let tags = '';
-    try {
-      tags = execFileSync('git', ['ls-remote', '--tags', '--refs', `${STANDARD_REPO}.git`, 'v*'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    } catch (error) {
-      // A repository that is not public yet answers "not found": no release exists to compare with.
-      if (!/not found/i.test(String(error.stderr))) {
-        throw error;
-      }
-    }
+    const tags = execFileSync('git', ['ls-remote', '--tags', '--refs', `${STANDARD_REPO}.git`, 'v*'], { encoding: 'utf8' });
     const tag = latestStandardTag(tags);
     if (tag === null) {
       console.log('skip no released standard tag yet: nothing to compare the vendored standard with');
