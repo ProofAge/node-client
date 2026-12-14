@@ -149,12 +149,18 @@ function wrapDownloadBody(body: ReadableStream<Uint8Array>, timeoutMs: number): 
   const underlying: UnderlyingDefaultSource<Uint8Array> & { type?: 'bytes' } = {
     async pull(controller) {
       try {
-        const { done, value } = await reader.read();
-        if (done) {
-          controller.close();
-          (controller as unknown as { byobRequest?: { respond(n: number): void } | null }).byobRequest?.respond(0);
-        } else {
-          controller.enqueue(value);
+        // A byte-stream controller refuses an empty chunk, so skip them until data or the end.
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            controller.close();
+            (controller as unknown as { byobRequest?: { respond(n: number): void } | null }).byobRequest?.respond(0);
+            return;
+          }
+          if (value.byteLength > 0) {
+            controller.enqueue(value);
+            return;
+          }
         }
       } catch (e) {
         controller.error(toNetworkError(e, false, timeoutMs));

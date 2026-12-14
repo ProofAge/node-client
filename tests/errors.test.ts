@@ -193,6 +193,39 @@ describe('failures below HTTP', () => {
     expect((await reader.read(new Uint8Array(8))).done).toBe(true);
   });
 
+  it('a download body with an empty chunk in the middle still arrives whole, by default and BYOB reader', async () => {
+    const chunks = () => [new Uint8Array([1, 2, 3]), new Uint8Array(0), new Uint8Array([4, 5])];
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          chunks().forEach((chunk) => c.enqueue(chunk));
+          c.close();
+        },
+      });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body(), { status: 200 })));
+    const client = new ProofAgeClient(config);
+
+    const bytes: number[] = [];
+    const reader = (await client.verifications('v').downloadMedia('m')).getReader();
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      bytes.push(...r.value);
+    }
+    expect(bytes).toEqual([1, 2, 3, 4, 5]);
+
+    const stream = await client.verifications('v').downloadMedia('m');
+    let byob: ReadableStreamBYOBReader;
+    try {
+      byob = stream.getReader({ mode: 'byob' });
+    } catch {
+      return; // the runtime has no byte streams
+    }
+    const got: number[] = [];
+    for (let r = await byob.read(new Uint8Array(16)); !r.done; r = await byob.read(new Uint8Array(16))) {
+      got.push(...r.value);
+    }
+    expect(got).toEqual([1, 2, 3, 4, 5]);
+  });
+
   it('a read error in a download stream is a NetworkError with its cause', async () => {
     const reset = new TypeError('terminated');
     const body = () =>
