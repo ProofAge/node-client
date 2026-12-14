@@ -456,8 +456,9 @@ describe('API contract drift', () => {
   });
 
   it('the statuses a webhook subscription takes are the ones the API accepts', () => {
-    expect(WEBHOOK_SUBSCRIPTION_STATUSES).toEqual(
-      spec.components?.schemas?.StoreWebhookSubscriptionRequest?.properties?.statuses?.items?.enum,
+    // The generated order is the catalog's; the schema enum lists them in its own order.
+    expect(sorted([...WEBHOOK_SUBSCRIPTION_STATUSES])).toEqual(
+      sorted(spec.components?.schemas?.StoreWebhookSubscriptionRequest?.properties?.statuses?.items?.enum),
     );
   });
 

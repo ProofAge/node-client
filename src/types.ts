@@ -1,3 +1,6 @@
+import { LIST_VERIFICATIONS_STATUSES, VERIFICATION_STATUSES, WEBHOOK_SUBSCRIPTION_STATUSES } from './facts.generated.js';
+import type { Reason } from './reasons.js';
+
 /**
  * ProofAge API client configuration.
  * All fields are optional when using `ProofAgeClient.fromEnv()` — they resolve from process.env.
@@ -198,20 +201,11 @@ export interface ErasePersonalDataPayload {
 }
 
 /**
- * Statuses `GET /v1/verifications` filters on. `documents_required` is not one: a verification
- * waiting for a document is stored as `started` (and listed as `documents_required`).
+ * Statuses `GET /v1/verifications` filters on, generated from the API spec. `documents_required`
+ * is not one: a verification waiting for a document is stored as `started`. They are offered as
+ * constants; any other string is passed through unchecked, so a status added later works.
  */
-export const LIST_VERIFICATIONS_STATUSES = [
-  'created',
-  'started',
-  'submitted',
-  'resubmission_requested',
-  'approved',
-  'declined',
-  'abandoned',
-  'expired',
-  'review',
-] as const;
+export { LIST_VERIFICATIONS_STATUSES };
 
 export type ListVerificationsStatus = (typeof LIST_VERIFICATIONS_STATUSES)[number];
 
@@ -220,7 +214,7 @@ export type ListVerificationsStatus = (typeof LIST_VERIFICATIONS_STATUSES)[numbe
  * string; an array is sent comma-separated. Send the same filters with `cursor`.
  */
 export interface ListVerificationsParams {
-  status?: ListVerificationsStatus | readonly ListVerificationsStatus[] | (string & {});
+  status?: ListVerificationsStatus | readonly (ListVerificationsStatus | (string & {}))[] | (string & {});
   /** Exact, case-sensitive match (<= 255 characters). */
   external_id?: string;
   /** 1 to 100; the API defaults to 20. */
@@ -275,15 +269,11 @@ export interface SetTestOutcomePayload {
   document?: TestOutcomeDocument;
 }
 
-/** The decision statuses a webhook subscription can be limited to. */
-export const WEBHOOK_SUBSCRIPTION_STATUSES = [
-  'approved',
-  'declined',
-  'resubmission_requested',
-  'abandoned',
-  'expired',
-  'review',
-] as const;
+/**
+ * The decision statuses a webhook subscription can be limited to, generated from the API spec.
+ * Offered as constants; any other string is passed through and the API judges it.
+ */
+export { WEBHOOK_SUBSCRIPTION_STATUSES };
 
 export type WebhookSubscriptionStatus = (typeof WEBHOOK_SUBSCRIPTION_STATUSES)[number];
 
@@ -292,7 +282,7 @@ export interface CreateWebhookSubscriptionPayload {
   /** A public http(s) URL (<= 2048); private, local and cloud-metadata addresses are refused. */
   url: string;
   /** Only send these statuses. Omit it, or send null, for every decision status. */
-  statuses?: readonly WebhookSubscriptionStatus[] | null;
+  statuses?: readonly (WebhookSubscriptionStatus | (string & {}))[] | null;
   /**
    * Include `document`, `fingerprint_signals` and `manual_moderation.performed_by` in the
    * deliveries. Defaults to false, so personal data stays out of the subscriber's logs.
@@ -341,18 +331,7 @@ export interface ConsentInfo {
  * state rather than being a verification status. The type stays open (`string & {}`) so a
  * status added upstream does not break compilation — treat unknown values gracefully.
  */
-export type VerificationStatus =
-  | 'created'
-  | 'started'
-  | 'submitted'
-  | 'resubmission_requested'
-  | 'approved'
-  | 'declined'
-  | 'abandoned'
-  | 'expired'
-  | 'review'
-  | 'documents_required'
-  | (string & {});
+export type VerificationStatus = (typeof VERIFICATION_STATUSES)[number] | (string & {});
 
 /** Duplicate-face check on the verification's latest attempt. */
 export interface DuplicateCheck {
@@ -395,7 +374,8 @@ export interface Verification {
   external_metadata: Record<string, unknown> | null;
   redirect_url: string | null;
   status: VerificationStatus;
-  reason: string | null;
+  /** A reason code on `declined` and `resubmission_requested`, otherwise null. Null is possible on every status. */
+  reason: Reason | null;
   duplicate_check: DuplicateCheck;
   erasure: Erasure | null;
   consent_accepted_at: string | null;
@@ -546,7 +526,7 @@ export interface WebhookPayload {
   external_id: string | null;
   external_metadata: Record<string, unknown> | null;
   /** Always present; a reason code only on `resubmission_requested` / `declined`, otherwise null. */
-  reason: string | null;
+  reason: Reason | null;
   timestamp: string;
   /**
    * The same object `GET /v1/verifications/{id}/document` returns (without `media`), on every decision

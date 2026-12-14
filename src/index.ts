@@ -36,6 +36,10 @@ export {
   TEST_VERIFICATION_OUTCOMES,
   WEBHOOK_SUBSCRIPTION_STATUSES,
 } from './types.js';
+export { REASON_CODES, reasonInfo } from './reasons.js';
+export type { Reason, ReasonCode, ReasonInfo, ReasonOutcome, ReasonScope } from './reasons.js';
+export { isApproved, isFinal, needsResubmission } from './statuses.js';
+export { VERIFICATION_STATUSES } from './facts.generated.js';
 export { SDK_VERSION } from './version.js';
 export { VerificationResource } from './resources/verifications.js';
 export { WebhookSubscriptionResource } from './resources/webhook-subscriptions.js';
