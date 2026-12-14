@@ -127,3 +127,35 @@ describe('the vendored standard', () => {
     expect(existsSync(join(dest, 'fixtures/old-kind.json'))).toBe(false);
   });
 });
+
+describe('the documents', () => {
+  const read = (path: string) => readFileSync(join(root, path), 'utf8');
+  const agents = read('AGENTS.md');
+
+  it('AGENTS.md carries each shared paragraph verbatim', () => {
+    for (const path of Object.keys(manifest.files).filter((p) => p.startsWith('shared/'))) {
+      expect(agents.includes(readFileSync(join(vendored, path), 'utf8').replace(/\n$/, '')), path).toBe(true);
+    }
+  });
+
+  it.each(['README.md', 'AGENTS.md', 'CLAUDE.md'])('%s declares the vendored standard version', (file) => {
+    expect(read(file)).toContain(`Implements ProofAge SDK standard v${manifest.standard}`);
+    expect(read(file)).toContain(`https://github.com/ProofAge/sdk-standard/tree/v${manifest.standard}`);
+  });
+
+  it('AGENTS.md names every error class and every new helper', () => {
+    for (const name of [
+      'BadRequestError', 'AuthenticationError', 'PaymentRequiredError', 'PermissionError', 'NotFoundError', 'ConflictError',
+      'ValidationError', 'RateLimitError', 'ServerError', 'NetworkError', 'WebhookVerificationError', 'retryAfterCap',
+      'reasonInfo', 'isFinal', 'isApproved', 'needsResubmission', 'listAll', 'verifyWebhook', 'buildSignedWebhook', 'deliveryId',
+    ]) {
+      expect(agents, name).toContain(name);
+    }
+  });
+
+  it('no document mentions the webhook method key', () => {
+    for (const file of ['README.md', 'AGENTS.md', 'CHANGELOG.md']) {
+      expect(read(file), file).not.toContain('"method"');
+    }
+  });
+});

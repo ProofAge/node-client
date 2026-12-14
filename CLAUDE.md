@@ -1,5 +1,7 @@
 # Working in this repo
 
+Implements ProofAge SDK standard v1 (https://github.com/ProofAge/sdk-standard/tree/v1).
+
 ## Releasing
 
 **Take the next version from the registry, never from `git tag` or `package.json`.**
@@ -28,12 +30,18 @@ The API change checklist for every client lives in `.ai/guidelines/api-changes.m
 together. `AGENTS.md` ships to consumers and is the authoritative response contract; this file
 does not ship (see `files` in package.json), so maintainer notes belong here.
 
-## HMAC vectors
+## Standard
 
-`tests/fixtures/hmac-vectors.json` is a verbatim copy of `resources/hmac-vectors.json` from
-`proofage/php-sdk` — the file the app also runs through its real `VerifyHmacSignature`
-middleware. Refresh it by copying when that file changes; never edit it by hand. A signing
-change here that breaks a vector breaks real requests.
+The behaviour shared by every ProofAge SDK is `ProofAge/sdk-standard`, vendored under `tests/sdk-standard/`
+(`manifest.json`, `fixtures/`, `schemas/`, `shared/`, paths unchanged). `npm run sync-spec` refreshes the
+bundled spec, the standard and `src/facts.generated.ts`; set `PROOFAGE_OPENAPI_SRC` and
+`PROOFAGE_STANDARD_SRC` to local files for sources that are not published yet. Never edit the vendored copy
+by hand: a fixture that looks wrong is fixed in the standard's repository and synced again.
+
+- `src/facts.generated.ts` is generated from the `x-proofage` block of `openapi.json`; never edit it, run `npm run generate`.
+- `tests/standard-fixtures.test.ts` runs every case through the one dispatch table in `tests/standard/registry.ts`. A new fixture kind needs a runner in `tests/standard/`; a kind with none fails.
+- The HMAC vectors are `tests/sdk-standard/fixtures/hmac-vectors.json`, shared with the app's `VerifyHmacSignature` test. A signing change that breaks a vector breaks real requests.
+- The weekly `drift` workflow (`npm run check-drift`) compares the bundled spec and the vendored manifest with the live ones.
 
 ## Runtimes
 

@@ -4,6 +4,8 @@
 
 A Node.js client for the [ProofAge](https://proofage.net) API with **HMAC request signing** and **webhook signature verification**.
 
+Implements ProofAge SDK standard v1 ([sdk-standard](https://github.com/ProofAge/sdk-standard/tree/v1)).
+
 ## About ProofAge
 
 ProofAge is an online age verification platform enabling websites to confirm users meet minimum age requirements through a hosted, privacy-focused KYC process — without server-side document handling. It supports alcohol/tobacco/cannabis commerce, adult content platforms, gambling sites, and age-restricted subscriptions.
@@ -133,6 +135,7 @@ All options fall back to environment variables, then to defaults.
 | `timeout` | `PROOFAGE_TIMEOUT` | `30000` | Request timeout (ms) |
 | `retryAttempts` | `PROOFAGE_RETRY_ATTEMPTS` | `3` | Total attempts for transient failures (see below) |
 | `retryDelay` | `PROOFAGE_RETRY_DELAY` | `1000` | Base delay between retries (ms), multiplied by the attempt number |
+| `retryAfterCap` | `PROOFAGE_RETRY_AFTER_CAP` | `60` | The longest `Retry-After` (seconds) a call waits out before retrying a 429; a longer one throws `RateLimitError` at once with the wait in `retryAfter` |
 | `sdkTokens` | — | `[]` | For wrapper packages: `<name>/<version>` tokens prepended to `X-ProofAge-Sdk` (see below) |
 | `userAgent` | — | `ProofAge-Node/<version> (<runtime> <version>)`, e.g. `(Node 24.11.0)`, `(Deno 2.1.4)`, `(Cloudflare-Workers)` | Overrides the `User-Agent` header |
 | `clock` | — | `Date.now` | Milliseconds since the epoch, read on every attempt for `X-Timestamp`; set it in tests |
@@ -144,7 +147,7 @@ The default moved from `https://api.proofage.xyz` to `https://api.proofage.net` 
 the same way, and also on `409 IDEMPOTENCY_KEY_IN_PROGRESS` after its `Retry-After`; every attempt sends the same
 key. Other POST and DELETE requests (consent, upload, submit, block, erase, test outcome, subscription delete) retry
 **only** on 429 and on network errors raised before the request was sent (DNS failure, connection refused) — never
-on a 5xx or a timeout, where the server may already have acted. A 429 waits for the API's `Retry-After`. Media
+on a 5xx or a timeout, where the server may already have acted. A 429 is retried on every method: it waits for the API's `Retry-After` (up to `retryAfterCap`), or backs off when there is none; `REAUTH_RATE_LIMITED` is thrown at once. Media
 downloads never retry an HTTP status.
 
 Before it re-attempts a non-GET request the client waits for a later whole second, so the new signature differs
@@ -215,7 +218,15 @@ do {
 } while (cursor);
 ```
 
-Send the same filters with every `cursor`. The query string is signed exactly as the API
+To walk every page, use the async iterator; breaking out of the loop sends no further request:
+
+```typescript
+for await (const verification of client.verifications().listAll({ status: 'approved' })) {
+  console.log(verification.id);
+}
+```
+
+By hand, send the same filters with every `cursor`. The query string is signed exactly as the API
 normalises it (sorted keys, RFC 3986 encoding), so nothing needs to be encoded by hand.
 
 ### Testing each outcome
@@ -360,7 +371,7 @@ ProofAge sends `POST` requests with HMAC headers:
 | `X-Auth-Client` | Your workspace API key |
 | `X-HMAC-Signature` | HMAC-SHA256 hex digest of `{timestamp}.{rawJsonBody}` |
 | `X-Timestamp` | Unix timestamp (seconds) |
-| `X-ProofAge-Webhook-Delivery-Id` | Delivery id — the same on every automatic retry of one delivery, so use it to de-duplicate (a manual resend from the console gets a new id) |
+| `X-ProofAge-Webhook-Delivery-Id` | Delivery id — the same on every automatic retry of one delivery, so use it to de-duplicate (a manual resend from the console gets a new id); it is not signed |
 
 ### Drop-in handler (recommended)
 
@@ -370,14 +381,14 @@ One-liner for Next.js App Router, Hono, Cloudflare Workers, or any framework wit
 import { webhookHandler } from '@proofage/node';
 
 // Keys and tolerance resolve from env automatically
-export const POST = webhookHandler(async (payload) => {
-  // Read `event` first. An absent `event` means `status.updated`.
-  if (payload.event === 'data.updated') {
+export const POST = webhookHandler(async (payload, delivery) => {
+  // Read `event` first. An absent `event` is read as `status.updated`.
+  if (delivery.event === 'data.updated') {
     // Someone corrected document fields: `payload.document` has the new values and
     // `payload.changed_fields` the names. The status is unchanged, so this is not a decision.
     return;
   }
-  console.log(payload.verification_id, payload.status);
+  console.log(delivery.verificationId, delivery.status, delivery.reason, delivery.deliveryId);
   // your business logic: update DB, send email, etc.
 });
 ```
@@ -411,6 +422,32 @@ over the body's JSON re-encoding (a proxy or framework that re-serialised the JS
 bodies up to 128 KiB; a larger body is checked against its raw bytes only. It does not limit the
 body you pass: cap it where you read it (`handleWebhook()` and `webhookHandler()` do).
 
+### verifyWebhook
+
+`verifyWebhook()` verifies and parses in one synchronous call. It takes web `Headers` or a plain object
+(Node's `IncomingMessage.headers`) and returns the event, with the delivery id:
+
+```typescript
+import { verifyWebhook } from '@proofage/node';
+
+const delivery = verifyWebhook({ rawBody, headers: request.headers });
+// delivery.event ('status.updated' when the payload has none), .status, .reason (nullable),
+// .deliveryId (null when the header is absent), .verificationId, .payload
+```
+
+It throws `WebhookVerificationError`; a signed body that is not a JSON object is `INVALID_PAYLOAD`.
+
+### Testing your handler
+
+`buildSignedWebhook()` builds the signed request ProofAge would send, so a handler can be tested without ProofAge:
+
+```typescript
+import { buildSignedWebhook } from '@proofage/node';
+
+const { body, headers } = buildSignedWebhook({ payload, secretKey, apiKey });
+const response = await handler(new Request('http://localhost/webhook', { method: 'POST', headers, body }));
+```
+
 ### Mid-level helper
 
 `handleWebhook()` verifies + parses in one call, returns a result object:
@@ -418,12 +455,16 @@ body you pass: cap it where you read it (`handleWebhook()` and `webhookHandler()
 ```typescript
 import { handleWebhook } from '@proofage/node';
 
-const { verified, payload, error } = await handleWebhook(request, { maxBodyBytes: 1024 * 1024 });
+const { verified, payload, delivery, error } = await handleWebhook(request, { maxBodyBytes: 1024 * 1024 });
 if (!verified) {
   return new Response(null, { status: 401 });
 }
-// payload is typed as WebhookPayload
+// payload is typed as WebhookPayload; delivery is the event with its delivery id
 ```
+
+## Reasons and statuses
+
+`reasonInfo(code)` returns `{ code, outcome, scope }` for a published reason code and `null` for one this version does not know (handle `null`). `isFinal(status)`, `isApproved(status)` and `needsResubmission(status)` read the status; unknown values are false, never an error. `reason` is nullable on every status. The statuses and reasons are generated from the API spec: `VERIFICATION_STATUSES`, `LIST_VERIFICATIONS_STATUSES`, `WEBHOOK_SUBSCRIPTION_STATUSES` and `REASON_CODES`. Any other string is passed through, so a status added later works without a release.
 
 ## CLI
 
@@ -437,9 +478,19 @@ Reads `PROOFAGE_API_KEY`, `PROOFAGE_SECRET_KEY`, and `PROOFAGE_BASE_URL` from `.
 
 ## Errors
 
-- `ProofAgeError` — any API error: `statusCode`, `message`, `code` (the API's error code, e.g. `PAYMENT_METHOD_REQUIRED`, when sent), `errorData` (the parsed error detail — for a 402 it includes `free_verifications_remaining`, `trial_ends_at`, `trial_active`) and `responseBody`. Also thrown when a 2xx response is not JSON, which usually means `baseUrl` is wrong.
+Every error extends `ProofAgeError`, so one `catch` handles them all.
+
+- `ProofAgeError` — any API error: `statusCode`, `message`, `code` (the API's error code, e.g. `PAYMENT_METHOD_REQUIRED`, when sent), `errorData` (the parsed error detail — for a 402 it includes `free_verifications_remaining`, `trial_ends_at`, `trial_active`) and `responseBody`. Thrown itself for a status with no narrower class (418, say), and when a 2xx response is not JSON, which usually means `baseUrl` is wrong.
+- `BadRequestError` — HTTP 400
 - `AuthenticationError` — HTTP 401
+- `PaymentRequiredError` — HTTP 402
+- `PermissionError` — HTTP 403
+- `NotFoundError` — HTTP 404
+- `ConflictError` — HTTP 409
 - `ValidationError` — HTTP 422 (`getErrors()` returns field errors; `code` is set for image rejections such as `FACE_NOT_FOUND` and for a reference that cannot be re-checked, such as `REFERENCE_NOT_APPROVED`)
+- `RateLimitError` — HTTP 429; `retryAfter` is the wait in seconds, or `null`
+- `ServerError` — HTTP 5xx
+- `NetworkError` — no HTTP response (DNS, connection, timeout); the runtime's own error is `cause`
 - `WebhookVerificationError` — invalid or missing webhook signature / headers
 
 ## Additional Resources

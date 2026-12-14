@@ -1,5 +1,7 @@
 # ProofAge Node Client — API contract for agents
 
+Implements ProofAge SDK standard v1 (https://github.com/ProofAge/sdk-standard/tree/v1). Nothing of the standard's SHOULD list is skipped: `verifications().listAll()` is the auto-pagination iterator and `webhookHandler()` is the framework helper that verifies webhooks.
+
 This package wraps the ProofAge v1 HTTP API. Methods on `client.workspace()`,
 `client.verifications(id)` and `client.webhookSubscriptions()` return decoded JSON, typed by the interfaces in `src/types.ts`
 (and re-exported from the package root). A machine-readable spec ships at `openapi.json`
@@ -25,9 +27,51 @@ signatures), so a `baseUrl` pinned to it keeps working.
 
 ## Errors
 
-Every non-2xx response throws. `AuthenticationError` (401) and `ValidationError` (422, with
-`getErrors()` for field errors) extend `ProofAgeError`, which carries `statusCode`, `message`,
-`code` (the API's machine-readable code, when sent), `errorData` and the raw `responseBody`.
+Every non-2xx response throws, and so does a request that gets no response. Every error class
+extends `ProofAgeError`, which carries `statusCode` (0 when there was no HTTP response), `message`,
+`code` (the API's machine-readable code, when sent), `errorData` and the raw `responseBody`. One
+class per kind:
+
+| Kind | Class | Status | Adds |
+| --- | --- | --- | --- |
+| bad request | `BadRequestError` | 400 | |
+| authentication | `AuthenticationError` | 401 | |
+| payment required | `PaymentRequiredError` | 402 | |
+| permission | `PermissionError` | 403 | |
+| not found | `NotFoundError` | 404 | |
+| conflict | `ConflictError` | 409 | |
+| validation | `ValidationError` | 422 | `getErrors()` (field errors) |
+| rate limit | `RateLimitError` | 429 | `retryAfter`: seconds, or `null` |
+| server | `ServerError` | 5xx | |
+| network / timeout | `NetworkError` | none (`statusCode` 0) | `cause`: the runtime's own error |
+| webhook verification | `WebhookVerificationError` | | `code`, `httpStatus` |
+
+Any other status (418, say) throws `ProofAgeError` itself. `NetworkError.cause` is the runtime's own
+error (undici's `TypeError: fetch failed` with its socket error inside, an `AbortError`); the SDK's
+timeout says so in the message. `RateLimitError.retryAfter` is in whole seconds, rounded up, and is
+`null` when the API sent no `Retry-After` (always for `REAUTH_RATE_LIMITED`). The cap on a wait is the
+`retryAfterCap` option (seconds, default 60, or `PROOFAGE_RETRY_AFTER_CAP`).
+
+| Kind | When | Carries |
+| --- | --- | --- |
+| bad request | 400 | error code |
+| authentication | 401 | error code |
+| payment required | 402 | error code |
+| permission | 403 | error code |
+| not found | 404 | error code |
+| conflict | 409 | error code |
+| validation | 422 | field errors, and the error code when the body has one |
+| rate limit | 429 | the wait from `Retry-After`, in seconds, or nothing when the API sent none; the error code when the body has one |
+| server | 5xx | status, and the error code when the body has one |
+| network / timeout | no HTTP response | the underlying error as its cause |
+| webhook verification | rejected webhook | reason code |
+
+Every kind, the webhook verification error included, descends from the SDK's one base error, so catching the base catches them all. A failure below HTTP is always wrapped in the network kind, with the original error kept as its cause.
+
+The error code is the API's machine-readable `code`, for example `INVALID_SIGNATURE`. The API adds codes without an SDK release: branch on the ones you know and handle the rest by kind.
+
+A 429 whose `Retry-After` is at most the cap (60 seconds by default, set in the client options) is waited out and retried by the SDK. Above the cap the rate-limit error is raised at once, carrying the wait. In code that serves a request, or in a job with a short timeout, lower the cap or catch the rate-limit error and use its wait.
+
 The API uses four error body shapes; the client reads all of them:
 
 - `{ error: { code, message } }` — most errors (401 auth, 429 `RATE_LIMIT`, submit 422, media download 404, `403 TEST_WORKSPACE_ONLY` and `422 INVALID_STATUS` on a test outcome, `422 WEBHOOK_SUBSCRIPTION_LIMIT`, and on an erasure `422 VERIFICATION_NOT_FINAL`, `403 VERIFICATION_MISMATCH` and `409 VERIFICATION_PROCESSING` / `ERASURE_IN_PROGRESS`). `errorData` is the inner object.
@@ -35,13 +79,15 @@ The API uses four error body shapes; the client reads all of them:
 - `{ message, errors }` — request validation (`422`). `code` is undefined; `getErrors()` has the fields.
 - `{ message }` — `403` (verification not in your workspace) and `404` (`Resource not found`, e.g. an unknown webhook subscription).
 
+Ids in a path are percent-encoded as one segment each (a slash in an id never makes a second segment). An empty id, `.` and `..` throw `TypeError` before anything is sent.
+
 A 2xx response with an empty body resolves to `null`; a non-empty 2xx body that is not JSON
 throws `ProofAgeError` (almost always a `baseUrl` pointing at a website rather than the API).
 
 Retries: GETs retry on 408, 429, 5xx, timeouts and network errors. A create call (`verifications().create()`, `webhookSubscriptions().create()`) carries an `Idempotency-Key`, so it is retried like a GET, and also on `409 IDEMPOTENCY_KEY_IN_PROGRESS` (waits for `Retry-After`, which is 1 s): every attempt sends the same key and a fresh `X-Timestamp` and signature. Before any re-attempt of a non-GET/HEAD request the client waits until its clock is in a later whole second than the previous attempt's `X-Timestamp` (a signature covers whole seconds, and a repeated one is refused as `REPLAYED_REQUEST`). On `401 TIMESTAMP_OUT_OF_RANGE` (any method, media downloads included) with a parseable `Date` header, the client stores the offset between the server's time and its own clock for the life of the instance, applies it to every later `X-Timestamp`, and resends that request once, same `Idempotency-Key`, not counted in `retryAttempts`; without a `Date` header, or on a second `TIMESTAMP_OUT_OF_RANGE`, it throws. Any non-GET request answered `401 REPLAYED_REQUEST` (two identical requests signed in the same second share a signature; the server refuses the second before processing it) waits for the next whole second, is signed again and sent once more with the same `Idempotency-Key`, even with `retryAttempts: 1`; that resend is not counted in `retryAttempts`, and a second `REPLAYED_REQUEST` throws. Other POSTs and DELETEs retry
 **only** on 429 and on network errors raised before the request was sent (DNS failure,
 connection refused) — never on 5xx or timeouts, where the server may already have created the
-verification, stored the upload, set the test outcome, erased the verification or created/deleted the subscription. A 429 waits for `Retry-After` when present (more than 60 s is thrown at once), else `retryDelay × attempt`; a 429 that names a code other than `RATE_LIMIT` (`REAUTH_RATE_LIMITED`) is thrown at once.
+verification, stored the upload, set the test outcome, erased the verification or created/deleted the subscription. A 429 is retried the same way on every method, GET included: it waits for `Retry-After` when present and not above `retryAfterCap` (a longer wait throws `RateLimitError` at once, with the wait in `retryAfter`), else `retryDelay × attempt`; `REAUTH_RATE_LIMITED` is thrown at once with `retryAfter` `null`. `erasePersonalData()` follows the POST and DELETE rules and nothing more: it is retried after a 429 or a request that never left, never after a 409, a 5xx or a request that may have arrived. `retryAttempts` (default 3) counts the requests that are not an uncounted resend.
 
 ## Auth / HMAC
 
@@ -68,7 +114,7 @@ verification, stored the upload, set the test outcome, erased the verification o
     sorted, values `rawurlencode`d (so `! ' ( ) *` are percent-encoded too). The server signs the
     text fields exactly as it receives them, so the client signs exactly what it sends: `null`/
     `undefined` fields are dropped, numbers are `String(n)`, booleans `"1"`/`"0"`, objects and
-    arrays JSON strings. Golden vectors: `tests/fixtures/hmac-vectors.json`.
+    arrays JSON strings. Golden vectors: `tests/sdk-standard/fixtures/hmac-vectors.json`.
 
 ## Endpoints
 
@@ -91,9 +137,19 @@ Errors: `402` flat `{ code: "PAYMENT_METHOD_REQUIRED", message, free_verificatio
 - `Erasure`: `{ erased_at: string, scope: "personal_data", reason: string|null, requested_via: "customer"|"proofage"|"retention"|null }` — `null` until the verification's personal data is erased. `reason` is an erasure reason code (`data_subject_request`, `customer_request`, `retention_policy`, `test_data`, `other`) or null if unrecorded.
 
 ### GET /verifications — `client.verifications().list(params?)` → `VerificationList`
-Query (`ListVerificationsParams`): `{ status?: ListVerificationsStatus | ListVerificationsStatus[] | string, external_id?: string(<=255), limit?: number(1-100, default 20), cursor?: string }`. `status` is one or more of `created`, `started`, `submitted`, `resubmission_requested`, `approved`, `declined`, `abandoned`, `expired`, `review` (`LIST_VERIFICATIONS_STATUSES`); an array is sent comma-separated, and a comma-separated string is sent as is. `documents_required` is not a filter value: such a verification is stored as `started`. `external_id` is an exact, case-sensitive match.
+Query (`ListVerificationsParams`): `{ status?: ListVerificationsStatus | (ListVerificationsStatus | string)[] | string, external_id?: string(<=255), limit?: number(1-100, default 20), cursor?: string }`. `status` is one or more of `created`, `started`, `submitted`, `resubmission_requested`, `approved`, `declined`, `abandoned`, `expired`, `review` (`LIST_VERIFICATIONS_STATUSES`, offered as constants: any other string is passed through to the API, which is the judge); an array is sent comma-separated, and a comma-separated string is sent as is. `documents_required` is not a filter value: such a verification is stored as `started`. `external_id` is an exact, case-sensitive match.
 Response: `{ data: Verification[], next_cursor: string|null }` — the workspace's verifications, newest first, each in the shape `GET /verifications/{verification}` returns. Pass `next_cursor` as `cursor` for the next page, with the same filters; it is `null` on the last page.
 Errors: `422` `{ message, errors }` for an unknown status or an out-of-range `limit`.
+
+`client.verifications().listAll(params?)` is an async generator over every page, with the same filters: it follows `next_cursor` until it is `null`, asks for the next page only when the loop wants another item, so breaking out sends no further request, and starts from `params.cursor` when given. A page that repeats a cursor throws `ProofAgeError` instead of looping for ever; an error on any page reaches the caller.
+
+```ts
+for await (const v of client.verifications().listAll({ status: ['approved', 'declined'], limit: 100 })) {
+  /* each v is a Verification */
+}
+```
+
+By hand, one page at a time:
 
 ```ts
 let cursor: string | undefined;
@@ -162,7 +218,7 @@ Errors: `403 { error: { code: "TEST_WORKSPACE_ONLY", message } }` in a live work
 
 ### POST /webhook-subscriptions — `client.webhookSubscriptions().create(body)` → `WebhookSubscription`
 Subscribes a URL to the decision webhooks, in addition to the workspace webhook URL set in the console (REST hooks, e.g. Zapier: subscribe when an automation is turned on, delete when it is turned off). A workspace can have up to 50.
-Request (`CreateWebhookSubscriptionPayload`): `{ url: url(http/https, <=2048, public), statuses?: WebhookSubscriptionStatus[]|null, include_document_data?: boolean (default false) }`. `statuses` are from `approved`, `declined`, `resubmission_requested`, `abandoned`, `expired`, `review` (`WEBHOOK_SUBSCRIPTION_STATUSES`); omit it or send `null` for all of them. Private, local and cloud-metadata URLs are refused.
+Request (`CreateWebhookSubscriptionPayload`): `{ url: url(http/https, <=2048, public), statuses?: WebhookSubscriptionStatus[]|null, include_document_data?: boolean (default false) }`. `statuses` are from `approved`, `declined`, `resubmission_requested`, `abandoned`, `expired`, `review` (`WEBHOOK_SUBSCRIPTION_STATUSES`, offered as constants: any other string is passed through); omit it or send `null` for all of them. Private, local and cloud-metadata URLs are refused.
 Response (`201`): `WebhookSubscription` = `{ id: string, url: string, statuses: string[]|null, include_document_data: boolean, created_at: string }` — `statuses` is `null` when the subscription receives every decision status.
 Errors: `422 { error: { code: "WEBHOOK_SUBSCRIPTION_LIMIT", message } }` at 50 subscriptions (`ValidationError`); `422 { message, errors }` for an invalid field. Idempotent like `POST /verifications`: `create(body, { idempotencyKey })`, a fresh UUID v4 key when none is given, retried on a 5xx, a timeout or a dropped connection with the same key; `400 IDEMPOTENCY_KEY_INVALID`, `409 IDEMPOTENCY_KEY_REUSED`, `409 IDEMPOTENCY_KEY_IN_PROGRESS` as above.
 Deliveries: the workspace webhook's body and headers (see *Outbound webhook*), `status.updated` events only (never `data.updated`), for the requested statuses. Signed with the secret key that signed the create request while that key exists, then with the active secret key. Unless `include_document_data` is true, the body leaves out `document`, `fingerprint_signals` and `manual_moderation.performed_by`. A delivery answered with `410 Gone` deletes the subscription.
@@ -183,15 +239,42 @@ Response: `204 No Content` (method resolves to `null`). Error: `404 { message: "
 - `status` (`VerificationStatus`): one of `created`, `started`, `submitted`, `resubmission_requested`, `approved`, `declined`, `abandoned`, `expired`, `review`, or `documents_required` (the last is surfaced from the latest attempt's state, not a verification status). The type is an open union: handle unknown values.
 - `reason_code` (request field on `erasePersonalData`, the `ErasureReasonCode` union / `ERASURE_REASON_CODES` array): `data_subject_request` (the verified person asked for their data to be erased), `customer_request` (you are erasing it on your own initiative), `retention_policy` (your retention window elapsed), `test_data` (a test or synthetic session), `other` (explain in `reason`, which is then required).
 - `reason_code` (request field on `blockFace`, the `BlockFaceReasonCode` union / `BLOCK_FACE_REASON_CODES` array): `presentation_attack` (spoof: screen, print or mask), `fraudulent_document` (forged, edited, or not a real document), `scam_or_abuse` (identity may be genuine — blocked for behaviour on your platform), `underage`, `other` (explain in `reason`). Optional over the API, mandatory in the ProofAge consoles: send it whenever a person made the decision, or the block cannot be told apart from an automated one in reporting.
-- `reason` (on `declined` / `resubmission_requested`): dotted codes from the server's reason catalog — illustrative examples: `aml.blocklist.face_match`, `document.face.mismatch`, `verification.age_threshold.failed`, and on a face re-verification `reference.face.mismatch` and `reference.unavailable`. Treat `reason` as an open string.
+- `reason` (on `declined` / `resubmission_requested`, and in the webhook): a dotted code from the API's reason catalog, always nullable, on every status (a `resubmission_requested` can have none). Typed `Reason` = `ReasonCode | (string & {})`: a code this SDK version does not know stays a plain string. See *Reasons and statuses*.
+
+## Reasons and statuses
+
+The facts come from the `x-proofage` block of the bundled `openapi.json`; `src/facts.generated.ts` is generated from it and never edited by hand.
+
+- `reasonInfo(code)` returns `{ code, outcome, scope }` for a reason code this version knows, and `null` for one it does not (a newer API, `''`, `null`): handle `null`, do not assert it away. `outcome` is `declined` or `resubmission`; `scope` says what the check was about (`aml`, `selfie`, `document`, `document.front`, `document.back`, `verification`, `reference`). `REASON_CODES` lists every known code.
+- `isFinal(status)` is true for a status the verification never leaves (`approved`, `declined`, `abandoned`, `expired`); `isApproved(status)` and `needsResubmission(status)` name `approved` and `resubmission_requested`. All three are false for an unknown status or `null`.
+- `VERIFICATION_STATUSES`, `LIST_VERIFICATIONS_STATUSES` and `WEBHOOK_SUBSCRIPTION_STATUSES` are offered constants. Any other string is passed through unchanged and never validated by the SDK, so a status added later works without a release.
+- An unknown status, reason, event or error code never throws while a response or a webhook is read.
 
 ## Outbound webhook (ProofAge → your `callback_url` / workspace webhook URL / webhook subscriptions)
 
 Headers: `X-Auth-Client` (api key), `X-Timestamp` (unix seconds), `X-HMAC-Signature`
 (= hex HMAC-SHA256 of `{timestamp}.{rawJsonBody}` with the active secret key),
-`X-ProofAge-Webhook-Delivery-Id` (the delivery id: the same on every automatic retry of one
-delivery, a new one on a manual resend — de-duplicate on it). Verify with
-the package's `webhookHandler` / `verifyWebhookSignature` / `handleWebhook` helpers.
+`X-ProofAge-Webhook-Delivery-Id` (the delivery id). Verify with the package's `verifyWebhook` /
+`webhookHandler` / `handleWebhook` / `verifyWebhookSignature` helpers.
+
+`verifyWebhook({ rawBody, headers })` is synchronous. `headers` is a web `Headers` or a plain object
+such as Node's `IncomingMessage.headers`, with names in any letter case. It returns a
+`WebhookDelivery` = `{ deliveryId: string|null, verificationId, event, status, reason: string|null, payload }`:
+`event` is `status.updated` when the payload has no `event`, `deliveryId` is the delivery id header (`null`
+when absent), and `reason` is nullable. A bad signature, timestamp or key throws
+`WebhookVerificationError` (`code`: `MISSING_SIGNATURE`, `MISSING_TIMESTAMP`, `MISSING_AUTH_CLIENT`,
+`INVALID_AUTH_CLIENT`, `TIMESTAMP_TOO_OLD`, `INVALID_SIGNATURE`, `CONFIGURATION_ERROR`); a signed body
+that is not a JSON object throws one with `INVALID_PAYLOAD` (`httpStatus` 400). `handleWebhook()`
+returns the same event as `result.delivery` (`null` unless `verified` and the body is a JSON object), and
+the callback of `webhookHandler((payload, delivery) => ...)` gets it as its second argument;
+`webhookHandler` answers 400 to a signed body that is not a JSON object.
+
+The signature proves the request came from ProofAge and was not altered. The timestamp window (5 minutes by default) means a captured request cannot be sent again after it. Never skip the check.
+
+Inside the window a captured request still verifies. Two things close that gap: apply status changes idempotently (a status you already hold changes nothing), and, if you want the gap closed completely, remember the signatures you accepted for the length of the window and refuse a repeat.
+
+ProofAge retries a delivery your endpoint did not accept, and signs every retry again with a new timestamp, so a retry carries a different signature. The delivery ID stays the same across automatic retries (a manual resend gets a new one): de-duplicate ProofAge's retries on it. It is not covered by the signature, so it is no defence against a replay.
+
 `handleWebhook(request, { maxBodyBytes })` and `webhookHandler(fn, { maxBodyBytes })` refuse a body
 over `maxBodyBytes` (default 1 MiB, `DEFAULT_WEBHOOK_MAX_BODY_BYTES`) before any hashing, without
 reading past the limit: `error` starts with `PAYLOAD_TOO_LARGE:` and `webhookHandler` answers 413.
@@ -228,8 +311,7 @@ to `status`. `data.updated` means someone on the tenant's team corrected documen
 wrong (console or MCP): `status` is the current one and a correction never changes it, `document` holds the
 corrected values and `changed_fields` names what changed. It is not a decision, so update the stored
 document fields and leave the verification's status alone; a handler that ignores `event` sees what looks
-like a resend of the same status, which it must tolerate anyway (de-duplicate on the delivery id, and make
-applying a status idempotent). Treat an absent `event` as `status.updated` and an unknown value as ignorable.
+like a resend of the same status, which it must tolerate anyway (make applying a status idempotent). An absent `event` is read as `status.updated`: `delivery.event` already says so (`payload.event` stays as sent), and an unknown value is ignorable.
 
 `document` is on every decision webhook, whatever the status: the same object `document()` returns
 (`type`, `issuing_country`, `fields`), without `media` and `meta`, typed as
@@ -243,6 +325,18 @@ erasure only `type` and `issuing_country` remain. A webhook subscription created
 `include_document_data` receives no `document`, no `fingerprint_signals` and no
 `manual_moderation.performed_by`, and never a `data.updated` event. The body carries names: verify the signature over
 the raw bytes before parsing, and do not log it.
+
+### Testing your handler
+
+`buildSignedWebhook({ payload, secretKey, apiKey, timestamp?, deliveryId? })` returns `{ body, headers }`: the
+request ProofAge would send, with `Content-Type`, `X-HMAC-Signature`, `X-Timestamp`, `X-Auth-Client` and
+`X-ProofAge-Webhook-Delivery-Id` (a new UUID v4 when `deliveryId` is not given; `timestamp` defaults to now). The
+signature covers exactly the bytes of `body`, so post `body` as it is.
+
+```ts
+const { body, headers } = buildSignedWebhook({ payload, secretKey, apiKey });
+const response = await handler(new Request('http://localhost/webhook', { method: 'POST', headers, body }));
+```
 
 ## Keeping this in sync
 

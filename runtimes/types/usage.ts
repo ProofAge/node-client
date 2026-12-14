@@ -2,6 +2,12 @@
 // no skipLibCheck. A Node-only type (Buffer, NodeJS.*) leaking into the .d.ts fails here.
 import {
   AuthenticationError,
+  buildSignedWebhook,
+  isFinal,
+  NetworkError,
+  RateLimitError,
+  reasonInfo,
+  verifyWebhook,
   ProofAgeClient,
   ValidationError,
   generateHmacSignature,
@@ -46,3 +52,29 @@ export function verify(rawBody: string, headers: Headers): void {
 
 export const signature: string = generateHmacSignature('sk', 'GET', 'v1', 'workspace', '');
 export const isAuthError = (error: unknown): boolean => error instanceof AuthenticationError || error instanceof ValidationError;
+
+export async function reasonsAndErrors(id: string): Promise<number | null> {
+  try {
+    for await (const verification of client.verifications().listAll({ status: 'approved' })) {
+      const info = reasonInfo(verification.reason);
+      if (info?.outcome === 'declined' || isFinal(verification.status)) {
+        return 1;
+      }
+    }
+    await client.verifications(id).get();
+  } catch (error) {
+    if (error instanceof RateLimitError) {
+      return error.retryAfter;
+    }
+    if (error instanceof NetworkError) {
+      void error.cause;
+    }
+  }
+  return null;
+}
+
+export function testHandler(headers: Headers, rawBody: string): string | null {
+  const built = buildSignedWebhook({ payload: { verification_id: 'v', status: 'approved' }, secretKey: 'sk_test_x', apiKey: 'pk_test_x' });
+  void built.headers['X-HMAC-Signature'];
+  return verifyWebhook({ rawBody, headers, secretKey: 'sk_test_x', apiKey: 'pk_test_x' }).deliveryId;
+}
