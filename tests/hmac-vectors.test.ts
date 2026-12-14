@@ -47,7 +47,7 @@ interface Vectors {
 }
 
 const vectors = JSON.parse(
-  readFileSync(new URL('./fixtures/hmac-vectors.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('./sdk-standard/fixtures/hmac-vectors.json', import.meta.url), 'utf8'),
 ) as Vectors;
 
 function splitPath(path: string): { version: string; endpoint: string } {
