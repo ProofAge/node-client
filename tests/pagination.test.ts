@@ -56,6 +56,20 @@ describe('listAll', () => {
     expect(spy).toHaveBeenCalledTimes(3);
   });
 
+  it('seeds the cursors seen with the one it starts from: A to B to A yields A once', async () => {
+    const spy = stub(page(['x'], 'B'), page(['y'], 'A'));
+    const seen: string[] = [];
+    await expect(
+      (async () => {
+        for await (const v of client().verifications().listAll({ cursor: 'A' })) {
+          seen.push(v.id);
+        }
+      })(),
+    ).rejects.toThrow(ProofAgeError);
+    expect(seen).toEqual(['x', 'y']);
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
   it('follows a cursor on an empty page', async () => {
     const spy = stub(page([], 'c2'), page(['v1'], null));
     expect(await collect(client().verifications().listAll())).toEqual(['v1']);

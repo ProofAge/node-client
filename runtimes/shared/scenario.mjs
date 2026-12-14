@@ -14,6 +14,7 @@ import {
   generateHmacSignature,
   generateHmacSignatureForFiles,
   generateWebhookSignature,
+  NetworkError,
   ProofAgeClient,
   ProofAgeError,
   SDK_VERSION,
@@ -251,6 +252,18 @@ export async function runStandInScenario({ baseUrl, apiKey, secretKey }) {
       return;
     }
     throw new Error('the stand-in accepted a wrong signature');
+  });
+  await step(report, 'a closed localhost port is a NetworkError that keeps the runtime error as its cause', async () => {
+    const closed = new ProofAgeClient({ apiKey, secretKey, baseUrl: 'http://127.0.0.1:1', retryAttempts: 1, timeout: 5000 });
+    try {
+      await closed.workspace().get();
+    } catch (error) {
+      check(error instanceof NetworkError, `threw ${error?.name}: ${error?.message}`);
+      check(error instanceof ProofAgeError, 'a NetworkError is not a ProofAgeError');
+      check(error.cause !== undefined, 'the runtime error was not kept as the cause');
+      return error.message;
+    }
+    throw new Error('a call to a closed port succeeded');
   });
   await checkWebhooks(report, apiKey, secretKey);
 

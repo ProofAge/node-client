@@ -35,7 +35,15 @@ const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD']);
  * Network error codes raised before a single byte of the request reached the server
  * (no connection was ever established), so repeating even a POST cannot duplicate it.
  */
-const NEVER_SENT_ERROR_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+const NEVER_SENT_ERROR_CODES = new Set([
+  'ECONNREFUSED',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT',
+  // Bun puts these on the error itself.
+  'ConnectionRefused',
+  'FailedToOpenSocket',
+]);
 
 /**
  * Accept header for downloads: the API renders errors as JSON only when the first
@@ -56,6 +64,13 @@ function errorCode(e: unknown): string | undefined {
  * with the socket error as `cause` (an AggregateError when several addresses were tried).
  */
 function failedBeforeSending(e: unknown): boolean {
+  if (NEVER_SENT_ERROR_CODES.has(errorCode(e) ?? '')) {
+    return true;
+  }
+  // Deno: "error sending request for url (...): client error (Connect): ..."
+  if (e instanceof Error && /client error \(Connect\)/.test(e.message)) {
+    return true;
+  }
   const cause = e && typeof e === 'object' && 'cause' in e ? (e as { cause: unknown }).cause : undefined;
   if (!cause) {
     return false;
@@ -100,26 +115,28 @@ function retryAfterMs(header: string | null, now: number = Date.now()): number |
   return undefined;
 }
 
+/** Classes of error that mean a bug in code, never a network failure. Checked by name, so a cross-realm error counts. */
+const NOT_TRANSPORT_ERROR_NAMES = new Set(['RangeError', 'SyntaxError', 'ReferenceError', 'EvalError']);
+
 /**
- * True for a failure of the transport itself: undici's `TypeError: fetch failed` and its
- * `terminated`, a browser's `Failed to fetch`, an abort or timeout. Anything else (a RangeError, a
- * TypeError for an invalid header value) is a bug in the calling code and is neither retried nor
- * wrapped.
+ * Everything the awaited `fetch()` or the body read throws is a transport failure, whatever the
+ * runtime calls it (undici's `fetch failed`, Deno's `client error (Connect)`, Bun's
+ * `ConnectionRefused`, a Worker's `internal error`, a zlib error, a non-Error rejection). What
+ * can fail on the caller's input is checked before the request goes out, so it never gets here.
+ * The one exception is a short deny-list of classes that only a bug in code produces.
  */
 function isTransportFailure(e: unknown): boolean {
-  if (!(e instanceof Error)) {
-    return false;
-  }
-  if (e.name === 'AbortError' || e.name === 'TimeoutError') {
-    return true;
-  }
-  if (failedBeforeSending(e)) {
-    return true;
-  }
-  if (e.name === 'TypeError' || e.name === 'Error') {
-    return /fetch failed|failed to fetch|load failed|terminated|network|socket|connection|other side closed|econn|aborted/i.test(e.message);
-  }
-  return false;
+  const name = typeof e === 'object' && e !== null ? (e as { name?: unknown }).name : undefined;
+  return typeof name !== 'string' || !NOT_TRANSPORT_ERROR_NAMES.has(name);
+}
+
+/**
+ * What can fail on the caller's input (a header value with a newline, a malformed URL) is checked
+ * here, before the transport try: it throws as it is, once, and is never retried.
+ */
+function assertRequestIsWellFormed(url: string, headers: Record<string, string>): void {
+  new URL(url);
+  new Headers(headers);
 }
 
 /**
@@ -128,12 +145,14 @@ function isTransportFailure(e: unknown): boolean {
  */
 function wrapDownloadBody(body: ReadableStream<Uint8Array>, timeoutMs: number): ReadableStream<Uint8Array> {
   const reader = body.getReader();
-  return new ReadableStream<Uint8Array>({
+  // `type: 'bytes'` keeps getReader({ mode: 'byob' }) working where the runtime supports it.
+  const underlying: UnderlyingDefaultSource<Uint8Array> & { type?: 'bytes' } = {
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
         if (done) {
           controller.close();
+          (controller as unknown as { byobRequest?: { respond(n: number): void } | null }).byobRequest?.respond(0);
         } else {
           controller.enqueue(value);
         }
@@ -144,7 +163,12 @@ function wrapDownloadBody(body: ReadableStream<Uint8Array>, timeoutMs: number): 
     cancel(reason) {
       return reader.cancel(reason);
     },
-  });
+  };
+  try {
+    return new ReadableStream<Uint8Array>({ ...underlying, type: 'bytes' } as unknown as UnderlyingDefaultSource<Uint8Array>);
+  } catch {
+    return new ReadableStream<Uint8Array>(underlying);
+  }
 }
 
 /** Error code of a 409 that says the first request with the same Idempotency-Key is still running. */
@@ -537,6 +561,15 @@ export class ProofAgeClient {
         timestamp,
       );
 
+      const requestHeaders = {
+        ...this.identificationHeaders,
+        'X-API-Key': this.config.apiKey,
+        'X-Timestamp': timestamp,
+        'X-HMAC-Signature': signature,
+        Accept: DOWNLOAD_ACCEPT,
+      };
+      assertRequestIsWellFormed(url, requestHeaders);
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), this.config.timeout);
 
@@ -546,13 +579,7 @@ export class ProofAgeClient {
         try {
           res = await fetch(url, {
             method,
-            headers: {
-              ...this.identificationHeaders,
-              'X-API-Key': this.config.apiKey,
-              'X-Timestamp': timestamp,
-              'X-HMAC-Signature': signature,
-              Accept: DOWNLOAD_ACCEPT,
-            },
+            headers: requestHeaders,
             signal: controller.signal,
           });
           if (!res.ok) {
@@ -628,6 +655,7 @@ export class ProofAgeClient {
         await this.untilNewSecond(previousSecond);
       }
       const { headers, body, timestamp } = prepare();
+      assertRequestIsWellFormed(url, headers);
       previousSecond = Number(timestamp);
       // The timeout covers the request itself, not the wait for a new second above.
       const controller = new AbortController();

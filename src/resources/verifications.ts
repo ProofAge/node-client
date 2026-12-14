@@ -88,8 +88,8 @@ export class VerificationResource {
    * }
    */
   async *listAll(params: ListVerificationsParams = {}): AsyncGenerator<Verification, void, undefined> {
-    const seen = new Set<string>();
     let cursor = params.cursor;
+    const seen = new Set<string>(cursor === undefined ? [] : [cursor]);
     for (;;) {
       const page = await this.list({ ...params, cursor });
       if (page === null || page === undefined) {

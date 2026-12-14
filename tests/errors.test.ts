@@ -115,8 +115,41 @@ describe('failures below HTTP', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(3);
   });
 
-  it.each([new RangeError('bad'), new TypeError('Headers.append: "x" is an invalid header value.')])(
-    'a programming error (%s) propagates unwrapped and is not retried',
+  const shapes: Array<[string, () => unknown]> = [
+    ['Deno', () => new TypeError('error sending request for url (https://api.test.com/v1/workspace): client error (Connect): tcp connect error')],
+    ['Bun', () => Object.assign(new Error('Unable to connect'), { code: 'ConnectionRefused' })],
+    ['Workers', () => new Error('internal error; reference = abc123')],
+    ['zlib', () => Object.assign(new Error('unexpected end of file'), { code: 'Z_BUF_ERROR' })],
+    ['undici headers timeout', () => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('Headers Timeout Error'), { name: 'HeadersTimeoutError', code: 'UND_ERR_HEADERS_TIMEOUT' }) })],
+    ['cross-realm TypeError', () => ({ name: 'TypeError', message: 'whatever the other realm says' })],
+    ['a string', () => 'boom'],
+  ];
+
+  it.each(shapes)('a %s failure is a NetworkError with its cause, retried on a GET', async (_name, make) => {
+    const original = make();
+    const fetchSpy = vi.fn().mockRejectedValue(original);
+    vi.stubGlobal('fetch', fetchSpy);
+    const error = (await new ProofAgeClient({ ...config, retryAttempts: 3 }).workspace().get().catch((e: unknown) => e)) as NetworkError;
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.cause).toBe(original);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    const download = (await new ProofAgeClient(config).verifications('v').downloadMedia('m').catch((e: unknown) => e)) as NetworkError;
+    expect(download).toBeInstanceOf(NetworkError);
+  });
+
+  it('a Bun or Deno connection failure counts as never sent, so a POST is retried', async () => {
+    const fetchSpy = vi
+      .fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Unable to connect'), { code: 'FailedToOpenSocket' }))
+      .mockRejectedValueOnce(new TypeError('error sending request for url (x): client error (Connect): dns error'))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    vi.stubGlobal('fetch', fetchSpy);
+    await new ProofAgeClient({ ...config, retryAttempts: 3 }).verifications('v').submit();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([new RangeError('bad'), new SyntaxError('bad'), new ReferenceError('bad'), new EvalError('bad')])(
+    'a %s is a bug in code: it propagates unwrapped and is not retried',
     async (bug) => {
       const fetchSpy = vi.fn().mockRejectedValue(bug);
       vi.stubGlobal('fetch', fetchSpy);
@@ -127,6 +160,38 @@ describe('failures below HTTP', () => {
       expect(download).toBe(bug);
     },
   );
+
+  it('a user agent with a newline is refused when the client is built', () => {
+    expect(() => new ProofAgeClient({ ...config, userAgent: 'bad\nagent' })).toThrow(ProofAgeError);
+  });
+
+  it.each([
+    ['an API key with a newline', { apiKey: 'pk\nx' }],
+  ])('%s throws raw, once, before any fetch', async (_name, override) => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    const client = new ProofAgeClient({ ...config, retryAttempts: 3, ...override } as never);
+    for (const run of [() => client.workspace().get(), () => client.verifications('v').downloadMedia('m')]) {
+      const error = await run().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(TypeError);
+      expect(error).not.toBeInstanceOf(ProofAgeError);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('a download stream supports a BYOB reader where the runtime does', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 })));
+    const stream = await new ProofAgeClient(config).verifications('v').downloadMedia('m');
+    let reader: ReadableStreamBYOBReader;
+    try {
+      reader = stream.getReader({ mode: 'byob' });
+    } catch {
+      return; // the runtime has no byte streams
+    }
+    const { value } = await reader.read(new Uint8Array(8));
+    expect([...value!]).toEqual([1, 2, 3]);
+    expect((await reader.read(new Uint8Array(8))).done).toBe(true);
+  });
 
   it('a read error in a download stream is a NetworkError with its cause', async () => {
     const reset = new TypeError('terminated');
