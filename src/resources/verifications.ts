@@ -75,6 +75,39 @@ export class VerificationResource {
     return (await res.json()) as VerificationList | null;
   }
 
+  /**
+   * Every verification that matches `params`, newest first, one at a time: pages are fetched as
+   * the loop asks for more, with the same filters and each page's `next_cursor`, until it is null.
+   * Breaking out of the loop sends no further request. A `cursor` in `params` is where it starts.
+   * A page that repeats a cursor already seen throws a `ProofAgeError`, so a faulty API cannot
+   * make the loop run for ever; an error on any page reaches the caller.
+   *
+   * @example
+   * for await (const verification of client.verifications().listAll({ status: 'approved' })) {
+   *   console.log(verification.id);
+   * }
+   */
+  async *listAll(params: ListVerificationsParams = {}): AsyncGenerator<Verification, void, undefined> {
+    const seen = new Set<string>();
+    let cursor = params.cursor;
+    for (;;) {
+      const page = await this.list({ ...params, cursor });
+      if (page === null || page === undefined) {
+        return;
+      }
+      yield* page.data ?? [];
+      const next = page.next_cursor;
+      if (next === null || next === undefined || next === '') {
+        return;
+      }
+      if (seen.has(next) || next === cursor) {
+        throw new ProofAgeError('The API returned the same next_cursor twice; stopped to avoid an endless loop', 0);
+      }
+      seen.add(next);
+      cursor = next;
+    }
+  }
+
   async find(id: string): Promise<Verification | null> {
     const res = await this.client.makeRequest('GET', `verifications/${pathSegment(id, 'Verification ID')}`);
     return (await res.json()) as Verification | null;

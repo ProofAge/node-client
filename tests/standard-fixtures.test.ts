@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { casesOf, fixturePaths, loadFixture, loadManifest } from './standard/fixtures.js';
-import { PENDING_KINDS, RUNNERS, runCase, SKIPPED_KINDS } from './standard/registry.js';
+import { RUNNERS, runCase, SKIPPED_KINDS } from './standard/registry.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -16,7 +16,7 @@ for (const path of fixturePaths()) {
 
   describe(path, () => {
     for (const c of casesOf(file)) {
-      (PENDING_KINDS.has(c.kind) ? it.todo : it)(`${c.kind}: ${c.name}`, () => runCase(c, file));
+      it(`${c.kind}: ${c.name}`, () => runCase(c, file));
     }
 
     it('every case carries a kind this file lists in the manifest', () => {
@@ -37,7 +37,7 @@ for (const path of fixturePaths()) {
 
 describe('dispatch', () => {
   it('has a handler for exactly the kinds of the manifest, minus the named skips', () => {
-    const expected = manifestKinds.filter((k) => !SKIPPED_KINDS.has(k) && !PENDING_KINDS.has(k));
+    const expected = manifestKinds.filter((k) => !SKIPPED_KINDS.has(k));
     expect(Object.keys(RUNNERS).sort()).toEqual(expected.sort());
   });
 

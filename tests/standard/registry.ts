@@ -1,4 +1,5 @@
 import { runErrorResponse, runErrorTransport } from './errors.js';
+import { runPaginationIterate } from './pagination.js';
 import { runPathSegment } from './path.js';
 import { runWebhookSign, runWebhookVerify } from './webhook.js';
 import { runRetrySequence } from './retry.js';
@@ -18,6 +19,7 @@ export const RUNNERS: Record<string, Runner> = {
   'path.segment': runPathSegment,
   'webhook.verify': runWebhookVerify,
   'webhook.sign': runWebhookSign,
+  'pagination.iterate': runPaginationIterate,
 };
 
 /**
@@ -25,11 +27,6 @@ export const RUNNERS: Record<string, Runner> = {
  * the auto-pagination iterator, so `pagination.iterate` is run.
  */
 export const SKIPPED_KINDS: ReadonlySet<string> = new Set();
-
-/** Kinds whose runner a later task of the work adds; removed with the last of them. */
-export const PENDING_KINDS: ReadonlySet<string> = new Set([
-  'pagination.iterate',
-]);
 
 /** Runs one case. A kind with no handler is a failure, never a skip. */
 export function runCase(testCase: { kind: string; name: string }, file: unknown): void | Promise<void> {
