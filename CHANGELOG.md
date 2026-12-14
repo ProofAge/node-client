@@ -17,9 +17,16 @@ Implements ProofAge SDK standard v1.
 
 ### Changed
 - A request that fails below HTTP (DNS, refused or dropped connection, timeout) now throws `NetworkError` instead of the runtime's `TypeError: fetch failed` or `AbortError`. The original error is its `cause`; code that read `error.cause.code` reads `error.cause.cause.code`.
-- `WebhookVerificationError` now extends `ProofAgeError`, so `catch (e) { if (e instanceof ProofAgeError) … }` also matches a rejected webhook. `code` and `httpStatus` are unchanged.
+- `WebhookVerificationError` now extends `ProofAgeError`, so `catch (e) { if (e instanceof ProofAgeError) … }` also matches a rejected webhook. `code` (still an own, enumerable property) and `httpStatus` are unchanged; it also has `statusCode` and `errorData` now.
+- `WebhookVerificationErrorCode` has a new member, `'INVALID_PAYLOAD'`: a `switch` over it that is exhaustive by type no longer compiles until it handles it.
+- `HandleWebhookResult.delivery` is a new required field: an object literal or a mock typed as `HandleWebhookResult` needs it (`null` when the webhook did not verify or its body is not an object). The callback of `webhookHandler()` gets a second argument.
+- Errors for 400, 402, 403, 404, 409, 429 and 5xx are no longer plain `ProofAgeError` instances: they are `BadRequestError`, `PaymentRequiredError`, `PermissionError`, `NotFoundError`, `ConflictError`, `RateLimitError` and `ServerError`, with their own `name` and constructor. A check on `error.name === 'ProofAgeError'` or `error.constructor === ProofAgeError`, and Sentry-style grouping by class name, change; `instanceof ProofAgeError` still matches all of them.
+- The message of the SDK's own timeout is now `Request timed out after <timeout> ms` (a `NetworkError`), no longer the runtime's `This operation was aborted`.
+- Only failures of the transport itself are wrapped in `NetworkError` and retried (undici's `fetch failed` and `terminated`, an abort or timeout). A programming error such as a `RangeError` or an invalid header value propagates as it is, without a retry.
+- A read error in a media download stream (a connection reset mid-file, an abort) is a `NetworkError` with the runtime's error as `cause`, from `downloadMedia()`'s stream and from `downloadMediaTo()`. Media downloads still never retry an HTTP status.
+- `Retry-After` is read as whole seconds (digits only) or an HTTP-date; `-5`, `0x10`, `1.5` and the like count as absent. `verifyWebhookSignature()` refuses an `X-Timestamp` that is not all digits (`MISSING_TIMESTAMP`, as for any malformed timestamp); it used to read `1795049078abc` as a number.
+- `webhookHandler()` answers 400 to a signed body that is valid JSON but not an object (`null`, `0`, `false`, `""`, an array, a string); it used to call the callback for some of them or answer 401.
 - A webhook payload without `event` is now read as `status.updated` in the event `verifyWebhook()` and `handleWebhook()` return (`delivery.event`); the raw `payload.event` stays as sent. Dispatch on `event` first: `data.updated` is a document correction, not a decision.
 - A 429 without `Retry-After` is now retried with backoff on every method, whatever its code, except `REAUTH_RATE_LIMITED`, which is thrown at once with `retryAfter` `null`.
-- `webhookHandler()` answers 400 to a signed body that is a JSON value but not an object (an array, a string); it used to call the callback.
 - Ids are percent-encoded in the request path. An empty id, `.` and `..` throw a `TypeError` before anything is sent.
 - `LIST_VERIFICATIONS_STATUSES` and `WEBHOOK_SUBSCRIPTION_STATUSES` are generated from the spec; their values are the same, their order may differ.

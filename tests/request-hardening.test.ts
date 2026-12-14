@@ -504,10 +504,18 @@ describe('the Retry-After cap and the wait it reports', () => {
     }
   });
 
-  it('rounds a fractional Retry-After up to whole seconds', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(rateLimit({ 'Retry-After': '2.2' })));
+  it.each(['-5', '0x10', '1.5', '1e3', '2 seconds', '+3'])('treats a Retry-After of %j as absent', async (header) => {
+    const spy = vi.fn(async () => rateLimit({ 'Retry-After': header }));
+    vi.stubGlobal('fetch', spy);
+    const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 2 }).workspace().get().catch((e: unknown) => e)) as RateLimitError;
+    expect(error.retryAfter).toBeNull();
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads whole seconds and an HTTP-date, and nothing else', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => rateLimit({ 'Retry-After': '17' })));
     const error = (await new ProofAgeClient({ ...cfg, retryAttempts: 1 }).workspace().get().catch((e: unknown) => e)) as RateLimitError;
-    expect(error.retryAfter).toBe(3);
+    expect(error.retryAfter).toBe(17);
   });
 
   it.each([Number.NaN, -5])('falls back to 60 s for a cap of %s', async (cap) => {

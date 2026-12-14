@@ -111,7 +111,8 @@ export function verifyWebhookSignature(input: VerifyWebhookSignatureInput): void
     throwErr('INVALID_AUTH_CLIENT', 'X-Auth-Client header is invalid');
   }
 
-  const ts = typeof timestamp === 'string' ? Number.parseInt(timestamp, 10) : timestamp;
+  // Digits only: parseInt would read "1795049078abc" and "0x10" as numbers.
+  const ts = typeof timestamp === 'string' ? (/^\d+$/.test(timestamp) ? Number(timestamp) : Number.NaN) : timestamp;
   if (!Number.isFinite(ts)) {
     throwErr('MISSING_TIMESTAMP', 'X-Timestamp header is invalid');
   }
@@ -157,7 +158,10 @@ export interface HandleWebhookOptions {
 export interface HandleWebhookResult {
   verified: boolean;
   payload: WebhookPayload | null;
-  /** The event, set when `verified` and the body is a JSON object; null otherwise. */
+  /**
+   * The event, set when `verified` and the body is a JSON object; null otherwise. A signed body
+   * that is valid JSON but not an object is `verified` with `error` starting `INVALID_PAYLOAD:`.
+   */
   delivery: WebhookDelivery | null;
   error: string | null;
 }
@@ -195,6 +199,10 @@ export async function handleWebhook(request: Request, options: HandleWebhookOpti
 
   try {
     const payload = rawBody ? (JSON.parse(rawBody) as WebhookPayload) : null;
+    if (rawBody && !isJsonObject(payload)) {
+      // Signed and valid JSON, but not an object (null, 0, false, "", an array): not a webhook.
+      return { verified: true, payload, delivery: null, error: `${INVALID_PAYLOAD}: the webhook body is not a JSON object` };
+    }
     const delivery = isJsonObject(payload) ? deliveryOf(payload, headerValue(request.headers, 'x-proofage-webhook-delivery-id')) : null;
     return { verified: true, payload, delivery, error: null };
   } catch {
@@ -203,6 +211,7 @@ export async function handleWebhook(request: Request, options: HandleWebhookOpti
 }
 
 const PAYLOAD_TOO_LARGE = 'PAYLOAD_TOO_LARGE';
+const INVALID_PAYLOAD = 'INVALID_PAYLOAD';
 
 /**
  * The body as text (UTF-8, like `request.text()`), or `null` when it is larger than `max` bytes:
@@ -261,6 +270,10 @@ export function webhookHandler(
   return async (request: Request): Promise<Response> => {
     const result = await handleWebhook(request, options);
 
+    if (result.verified && result.error?.startsWith(`${INVALID_PAYLOAD}:`)) {
+      return new Response(null, { status: 400 });
+    }
+
     if (!result.verified || !result.payload) {
       const status = result.error === 'Invalid JSON body'
         ? 400
@@ -269,7 +282,6 @@ export function webhookHandler(
     }
 
     if (result.delivery === null) {
-      // Signed, but a JSON value that is not an object (an array, a string): not a webhook.
       return new Response(null, { status: 400 });
     }
 

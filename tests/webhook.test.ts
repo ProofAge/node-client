@@ -723,6 +723,31 @@ describe('verifyWebhook and buildSignedWebhook', () => {
     expect(seen).not.toHaveBeenCalled();
   });
 
+  it.each(['[]', '"text"', 'null', '0', 'false', '""'])('webhookHandler answers 400 to a signed body %s and never calls the callback', async (body) => {
+    const ts = Math.floor(Date.now() / 1000);
+    const headers = signed(body);
+    const seen = vi.fn();
+    const response = await webhookHandler(seen, { secretKey, apiKey })(
+      new Request('http://localhost/webhook', { method: 'POST', headers: { ...headers, 'x-timestamp': String(ts) }, body }),
+    );
+    expect(response.status).toBe(400);
+    expect(seen).not.toHaveBeenCalled();
+    const result = await handleWebhook(
+      new Request('http://localhost/webhook', { method: 'POST', headers, body }),
+      { secretKey, apiKey },
+    );
+    expect(result.delivery).toBeNull();
+    expect(result.error).toMatch(/^INVALID_PAYLOAD:/);
+  });
+
+  it.each(['1795049078abc', '0x10', ' 12', '1e3', '-5', '1.5'])('verifyWebhookSignature refuses an X-Timestamp of %j as invalid', (timestamp) => {
+    const body = JSON.stringify(payload);
+    const headers = signed(body);
+    expect(() =>
+      verifyWebhookSignature({ rawBody: body, signature: headers['x-hmac-signature'], timestamp, authClient: apiKey, secretKey, apiKey }),
+    ).toThrow(expect.objectContaining({ code: 'MISSING_TIMESTAMP' }));
+  });
+
   it('buildSignedWebhook signs what it returns for a payload with U+2028, an emoji and a slash', () => {
     const odd = { ...payload, external_metadata: { note: 'a b 🙂 https://example.com/x' } };
     const built = buildSignedWebhook({ payload: odd, secretKey, apiKey });

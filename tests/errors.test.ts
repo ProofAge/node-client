@@ -1,3 +1,6 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AuthenticationError,
@@ -102,7 +105,7 @@ describe('failures below HTTP', () => {
   });
 
   it('a GET that fails on every attempt throws the last failure wrapped, after 3 requests', async () => {
-    const failures = [new TypeError('first'), new TypeError('second'), new TypeError('third')];
+    const failures = [new TypeError('fetch failed'), new TypeError('fetch failed'), new TypeError('fetch failed')];
     const fetchSpy = vi.fn();
     failures.forEach((f) => fetchSpy.mockRejectedValueOnce(f));
     vi.stubGlobal('fetch', fetchSpy);
@@ -110,6 +113,65 @@ describe('failures below HTTP', () => {
     expect(error).toBeInstanceOf(NetworkError);
     expect(error.cause).toBe(failures[2]);
     expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([new RangeError('bad'), new TypeError('Headers.append: "x" is an invalid header value.')])(
+    'a programming error (%s) propagates unwrapped and is not retried',
+    async (bug) => {
+      const fetchSpy = vi.fn().mockRejectedValue(bug);
+      vi.stubGlobal('fetch', fetchSpy);
+      const get = await new ProofAgeClient({ ...config, retryAttempts: 3 }).workspace().get().catch((e: unknown) => e);
+      expect(get).toBe(bug);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const download = await new ProofAgeClient(config).verifications('v').downloadMedia('m').catch((e: unknown) => e);
+      expect(download).toBe(bug);
+    },
+  );
+
+  it('a read error in a download stream is a NetworkError with its cause', async () => {
+    const reset = new TypeError('terminated');
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new Uint8Array([1, 2]));
+        },
+        pull() {
+          throw reset;
+        },
+      });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body(), { status: 200 })));
+    const stream = await new ProofAgeClient(config).verifications('v').downloadMedia('m');
+    const reader = stream.getReader();
+    expect((await reader.read()).value).toEqual(new Uint8Array([1, 2]));
+    const error = (await reader.read().catch((e: unknown) => e)) as NetworkError;
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.cause).toBe(reset);
+  });
+
+  it('downloadMediaTo turns a mid-file reset into a NetworkError', async () => {
+    const reset = new TypeError('terminated');
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1]));
+      },
+      pull() {
+        throw reset;
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })));
+    const path = join(mkdtempSync(join(tmpdir(), 'proofage-dl-')), 'out.bin');
+    const error = (await new ProofAgeClient(config).verifications('v').downloadMediaTo('m', path).catch((e: unknown) => e)) as NetworkError;
+    expect(error).toBeInstanceOf(NetworkError);
+    expect(error.cause).toBe(reset);
+  });
+
+  it('a webhook verification error keeps code as an own enumerable property', () => {
+    const e = new WebhookVerificationError('INVALID_SIGNATURE', 'bad', 401);
+    expect(JSON.parse(JSON.stringify(e)).code).toBe('INVALID_SIGNATURE');
+    expect(JSON.parse(JSON.stringify(e)).httpStatus).toBe(401);
+    expect(({ ...e } as Record<string, unknown>).code).toBe('INVALID_SIGNATURE');
+    expect(Object.keys(e)).not.toContain('reasonCode');
+    expect(e.code).toBe('INVALID_SIGNATURE');
   });
 
   it('a bad argument is still a TypeError, not a NetworkError', async () => {

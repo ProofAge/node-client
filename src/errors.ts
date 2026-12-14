@@ -156,16 +156,17 @@ export type WebhookVerificationErrorCode =
 export class WebhookVerificationError extends ProofAgeError {
   readonly httpStatus: number;
 
-  private readonly reasonCode: WebhookVerificationErrorCode;
-
   constructor(code: WebhookVerificationErrorCode, message: string, httpStatus = 401) {
     super(message, httpStatus, { errorData: { code, message } });
     this.name = 'WebhookVerificationError';
-    this.reasonCode = code;
     this.httpStatus = httpStatus;
+    // An own, enumerable property, as before this class extended ProofAgeError, so
+    // JSON.stringify(error) and { ...error } keep `code`. It shadows the base class accessor.
+    Object.defineProperty(this, 'code', { value: code, enumerable: true, writable: false, configurable: true });
   }
 
+  /** Typing only: at run time the own property above answers first. */
   override get code(): WebhookVerificationErrorCode {
-    return this.reasonCode;
+    return this.errorData?.code as WebhookVerificationErrorCode;
   }
 }

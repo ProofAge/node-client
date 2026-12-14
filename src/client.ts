@@ -78,20 +78,73 @@ function toNetworkError(cause: unknown, timedOut: boolean, timeoutMs: number): N
   return new NetworkError(`Network error: ${detail}`, { cause });
 }
 
-/** Retry-After in milliseconds (delta-seconds or HTTP-date), or undefined when absent/unparseable. */
+/** An IMF-fixdate, the one HTTP-date form servers send: `Wed, 21 Oct 2026 07:28:00 GMT`. */
+const HTTP_DATE = /^[A-Za-z]{3}, \d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/**
+ * Retry-After in milliseconds: whole delta-seconds (digits only) or an HTTP-date. Anything else
+ * (`-5`, `0x10`, `1.5`, `soon`, blank) counts as absent, so it is undefined.
+ */
 function retryAfterMs(header: string | null, now: number = Date.now()): number | undefined {
-  if (!header || header.trim() === '') {
-    return undefined;
+  const value = header?.trim() ?? '';
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value);
+    return Number.isFinite(seconds) ? seconds * 1000 : undefined;
   }
-  const seconds = Number(header.trim());
-  if (Number.isFinite(seconds) && seconds >= 0) {
-    return seconds * 1000;
-  }
-  const date = Date.parse(header);
-  if (Number.isFinite(date)) {
-    return Math.max(0, date - now);
+  if (HTTP_DATE.test(value)) {
+    const date = Date.parse(value);
+    if (Number.isFinite(date)) {
+      return Math.max(0, date - now);
+    }
   }
   return undefined;
+}
+
+/**
+ * True for a failure of the transport itself: undici's `TypeError: fetch failed` and its
+ * `terminated`, a browser's `Failed to fetch`, an abort or timeout. Anything else (a RangeError, a
+ * TypeError for an invalid header value) is a bug in the calling code and is neither retried nor
+ * wrapped.
+ */
+function isTransportFailure(e: unknown): boolean {
+  if (!(e instanceof Error)) {
+    return false;
+  }
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') {
+    return true;
+  }
+  if (failedBeforeSending(e)) {
+    return true;
+  }
+  if (e.name === 'TypeError' || e.name === 'Error') {
+    return /fetch failed|failed to fetch|load failed|terminated|network|socket|connection|other side closed|econn|aborted/i.test(e.message);
+  }
+  return false;
+}
+
+/**
+ * The body of a download as a stream whose read errors (a connection reset mid-file, an abort)
+ * surface as a NetworkError with the runtime's error as its cause.
+ */
+function wrapDownloadBody(body: ReadableStream<Uint8Array>, timeoutMs: number): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (e) {
+        controller.error(toNetworkError(e, false, timeoutMs));
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }
 
 /** Error code of a 409 that says the first request with the same Idempotency-Key is still running. */
@@ -506,7 +559,7 @@ export class ProofAgeClient {
             text = await res.text();
           }
         } catch (e) {
-          throw toNetworkError(e, controller.signal.aborted, this.config.timeout);
+          throw isTransportFailure(e) ? toNetworkError(e, controller.signal.aborted, this.config.timeout) : e;
         }
 
         if (!res.ok) {
@@ -522,7 +575,7 @@ export class ProofAgeClient {
           throw new ProofAgeError('Response carried no body', res.status);
         }
 
-        return res.body;
+        return wrapDownloadBody(res.body, this.config.timeout);
       } finally {
         clearTimeout(timer);
       }
@@ -593,6 +646,9 @@ export class ProofAgeClient {
       } catch (e) {
         clearTimeout(timer);
         lastError = e;
+        if (!isTransportFailure(e)) {
+          throw e;
+        }
         // A body that breaks off after the headers may have been acted on: only a failure
         // before any response is judged by whether the request could have left.
         const retryable = idempotent || (res === undefined && failedBeforeSending(e));
