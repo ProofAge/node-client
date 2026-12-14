@@ -1,6 +1,7 @@
 import { toBytes } from '../crypto.js';
 import { newIdempotencyKey } from '../hmac.js';
 import { ProofAgeError } from '../errors.js';
+import { pathSegment } from '../path.js';
 import type { ProofAgeClient } from '../client.js';
 import type {
   AcceptConsentPayload,
@@ -75,7 +76,7 @@ export class VerificationResource {
   }
 
   async find(id: string): Promise<Verification | null> {
-    const res = await this.client.makeRequest('GET', `verifications/${id}`);
+    const res = await this.client.makeRequest('GET', `verifications/${pathSegment(id, 'Verification ID')}`);
     return (await res.json()) as Verification | null;
   }
 
@@ -92,7 +93,7 @@ export class VerificationResource {
     }
     const res = await this.client.makeRequest(
       'POST',
-      `verifications/${this.verificationId}/consent`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/consent`,
       data as unknown as Record<string, unknown>,
     );
     return (await res.json()) as AcceptConsentResult | null;
@@ -128,7 +129,7 @@ export class VerificationResource {
     }
     const res = await this.client.makeRequest(
       'POST',
-      `verifications/${this.verificationId}/media`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/media`,
       fields as Record<string, unknown>,
       { file: { buffer, filename } },
     );
@@ -144,7 +145,7 @@ export class VerificationResource {
     if (!this.verificationId) {
       throw new TypeError('Verification ID is required');
     }
-    const res = await this.client.makeRequest('POST', `verifications/${this.verificationId}/submit`, {});
+    const res = await this.client.makeRequest('POST', `verifications/${pathSegment(this.verificationId, 'Verification ID')}/submit`, {});
     await res.json();
     return null;
   }
@@ -153,7 +154,7 @@ export class VerificationResource {
     if (!this.verificationId) {
       throw new TypeError('Verification ID is required');
     }
-    const res = await this.client.makeRequest('GET', `verifications/${this.verificationId}/document`);
+    const res = await this.client.makeRequest('GET', `verifications/${pathSegment(this.verificationId, 'Verification ID')}/document`);
     return (await res.json()) as VerificationDocument | null;
   }
 
@@ -174,7 +175,7 @@ export class VerificationResource {
     }
     return this.client.makeStreamedRequest(
       'GET',
-      `verifications/${this.verificationId}/media/${mediaId}`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/media/${pathSegment(mediaId, 'Media ID')}`,
     );
   }
 
@@ -198,7 +199,7 @@ export class VerificationResource {
     if (!this.verificationId) {
       throw new TypeError('Verification ID is required');
     }
-    const res = await this.client.makeRequest('GET', `verifications/${this.verificationId}/estimation`);
+    const res = await this.client.makeRequest('GET', `verifications/${pathSegment(this.verificationId, 'Verification ID')}/estimation`);
     return (await res.json()) as AgeEstimation | null;
   }
 
@@ -221,7 +222,7 @@ export class VerificationResource {
     }
     const res = await this.client.makeRequest(
       'POST',
-      `verifications/${this.verificationId}/test-outcome`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/test-outcome`,
       data as unknown as Record<string, unknown>,
     );
     return (await res.json()) as Verification | null;
@@ -249,7 +250,7 @@ export class VerificationResource {
     }
     const res = await this.client.makeRequest(
       'DELETE',
-      `verifications/${this.verificationId}/personal-data`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/personal-data`,
       data as unknown as Record<string, unknown>,
     );
     return (await res.json()) as Verification | null;
@@ -268,7 +269,7 @@ export class VerificationResource {
     }
     const res = await this.client.makeRequest(
       'POST',
-      `verifications/${this.verificationId}/blocked-face`,
+      `verifications/${pathSegment(this.verificationId, 'Verification ID')}/blocked-face`,
       data as Record<string, unknown>,
     );
     await res.json();

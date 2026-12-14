@@ -1,4 +1,5 @@
 import { runErrorResponse, runErrorTransport } from './errors.js';
+import { runPathSegment } from './path.js';
 import { runRetrySequence } from './retry.js';
 import { runHmacMultipart, runHmacRequest, runHmacTimestamped, runHmacWebhook } from './hmac.js';
 
@@ -13,6 +14,7 @@ export const RUNNERS: Record<string, Runner> = {
   'error.response': runErrorResponse,
   'error.transport': runErrorTransport,
   'retry.sequence': runRetrySequence,
+  'path.segment': runPathSegment,
 };
 
 /**
@@ -23,7 +25,6 @@ export const SKIPPED_KINDS: ReadonlySet<string> = new Set();
 
 /** Kinds whose runner a later task of the work adds; removed with the last of them. */
 export const PENDING_KINDS: ReadonlySet<string> = new Set([
-  'path.segment',
   'webhook.verify',
   'webhook.sign',
   'pagination.iterate',

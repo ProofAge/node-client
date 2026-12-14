@@ -1,4 +1,5 @@
 import { newIdempotencyKey } from '../hmac.js';
+import { pathSegment } from '../path.js';
 import type { ProofAgeClient } from '../client.js';
 import type {
   CreateOptions,
@@ -50,7 +51,7 @@ export class WebhookSubscriptionResource {
    * Retried like a POST: on a 429 or a connection that was never made, never on a 5xx.
    */
   async delete(id: string): Promise<null> {
-    const res = await this.client.makeRequest('DELETE', `webhook-subscriptions/${encodeURIComponent(id)}`);
+    const res = await this.client.makeRequest('DELETE', `webhook-subscriptions/${pathSegment(id, 'Subscription ID')}`);
     await res.json();
     return null;
   }
