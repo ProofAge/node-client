@@ -2,6 +2,18 @@
 
 Releases before this file are in the git history.
 
+## Unreleased
+
+Implements ProofAge SDK standard v2.
+
+### Added
+- `expected_details` on `verifications().create()` (the name and date of birth you expect, Identity (KYC) workspaces) and on `Verification` and `WebhookPayload` (how each value compares with the document).
+- The reason codes `expected_details.name.mismatch`, `expected_details.date_of_birth.mismatch` and `expected_details.not_compared`.
+
+### Changed
+- `ReasonOutcome` has a third value, `review`, and `ReasonScope` has `expected_details`. Code that switches over either with an exhaustive `never` check stops compiling until it handles the new value.
+- A live verification created with expected details can stay in `review`, with a `reason`.
+
 ## 0.23.0 - 2026-12-14
 
 Implements ProofAge SDK standard v1.

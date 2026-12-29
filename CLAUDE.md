@@ -1,6 +1,6 @@
 # Working in this repo
 
-Implements ProofAge SDK standard v1 (https://github.com/ProofAge/sdk-standard/tree/v1).
+Implements ProofAge SDK standard v2 (https://github.com/ProofAge/sdk-standard/tree/v2).
 
 ## Releasing
 

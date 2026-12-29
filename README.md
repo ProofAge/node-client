@@ -4,7 +4,7 @@
 
 A Node.js client for the [ProofAge](https://proofage.net) API with **HMAC request signing** and **webhook signature verification**.
 
-Implements ProofAge SDK standard v1 ([sdk-standard](https://github.com/ProofAge/sdk-standard/tree/v1)).
+Implements ProofAge SDK standard v2 ([sdk-standard](https://github.com/ProofAge/sdk-standard/tree/v2)).
 
 ## About ProofAge
 
@@ -229,6 +229,23 @@ for await (const verification of client.verifications().listAll({ status: 'appro
 By hand, send the same filters with every `cursor`. The query string is signed exactly as the API
 normalises it (sorted keys, RFC 3986 encoding), so nothing needs to be encoded by hand.
 
+### Matching expected details
+
+On an Identity (KYC) workspace, send the name and date of birth you expect and ProofAge compares them with the ID document ([guide](https://docs.proofage.net/integration/expected-details)):
+
+```typescript
+const { id } = (await client.verifications().create({
+  external_id: 'student-4821',
+  expected_details: { first_name: 'Jane', last_name: 'Doe', date_of_birth: '2001-02-03' },
+}))!;
+
+// later, or from the webhook payload
+const verification = (await client.verifications(id).get())!;
+verification.expected_details?.result; // 'match' | 'partial' | 'mismatch' | 'not_compared' | null
+```
+
+By default a mismatch leaves a live verification in `review` with a `reason`, for your team to decide: act on the webhook.
+
 ### Testing each outcome
 
 In a **test workspace**, finish a verification with the outcome you want to test, without going
@@ -242,7 +259,8 @@ const verification = await client.verifications(id).setTestOutcome({ status: 'de
 
 Nobody reads a document in a test workspace, so in a document check every outcome but `review`
 fills it with made-up values. Pass `document` to choose some of them, for instance a person of a
-given name and age; the values left out stay made up (not allowed with `review`):
+given name and age; the values left out stay made up (with `review`, only to rehearse a mismatch of
+expected details):
 
 ```typescript
 await client.verifications(id).setTestOutcome({

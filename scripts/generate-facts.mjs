@@ -34,7 +34,7 @@ if (!Array.isArray(facts.reasons) || !Array.isArray(facts.statuses)) {
   fail('x-proofage must hold the lists "reasons" and "statuses"');
 }
 
-const OUTCOMES = ['declined', 'resubmission'];
+const OUTCOMES = ['declined', 'resubmission', 'review'];
 const seenCodes = new Set();
 for (const reason of facts.reasons) {
   for (const key of ['code', 'outcome', 'scope']) {

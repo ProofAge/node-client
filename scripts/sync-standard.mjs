@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * Vendors the ProofAge SDK standard into tests/sdk-standard: manifest.json, fixtures/, schemas/
- * and shared/, with their paths unchanged. Source defaults to the v1 tag of ProofAge/sdk-standard.
+ * and shared/, with their paths unchanged. Source defaults to the v2 tag of ProofAge/sdk-standard.
  * PROOFAGE_STANDARD_SRC overrides it with a local directory (or another URL base), for example
  * a checkout of the standard before the tag exists.
  */

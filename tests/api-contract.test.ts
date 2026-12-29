@@ -66,7 +66,7 @@ const OPERATIONS: Record<string, OperationContract> = {
   'verifications.create': {
     method: 'POST',
     path: '/verifications',
-    request: ['callback_url', 'external_id', 'external_metadata', 'metadata', 'reference_verification_id'],
+    request: ['callback_url', 'expected_details', 'external_id', 'external_metadata', 'metadata', 'reference_verification_id'],
     responseStatus: '201',
     response: [
       'id',
@@ -108,6 +108,7 @@ const OPERATIONS: Record<string, OperationContract> = {
       'duplicate_check',
       'erasure',
       'reauth',
+      'expected_details',
     ],
   },
   'verifications.acceptConsent': {
@@ -163,6 +164,7 @@ const OPERATIONS: Record<string, OperationContract> = {
       'duplicate_check',
       'erasure',
       'reauth',
+      'expected_details',
     ],
   },
   'verifications.blockFace': {
@@ -336,8 +338,10 @@ describe('API contract drift', () => {
     ]);
   });
 
-  it('a listed verification has the shape find() returns', () => {
-    expect(sorted(dataItemProperties('/verifications', 'GET'))).toEqual(sorted(OPERATIONS['verifications.find']!.response));
+  it('a listed verification has the shape find() returns, without the expected details', () => {
+    expect(sorted(dataItemProperties('/verifications', 'GET'))).toEqual(
+      sorted(OPERATIONS['verifications.find']!.response.filter((field) => field !== 'expected_details')),
+    );
   });
 
   it('a listed webhook subscription has the shape create() returns', () => {

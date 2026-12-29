@@ -58,6 +58,42 @@ export interface CreateOptions {
 }
 
 /**
+ * What you expect the document to say. Send `first_name` with `last_name`, or `full_name`;
+ * `date_of_birth` (`YYYY-MM-DD`, in the past) alone or with either. At least one field.
+ */
+export interface ExpectedDetailsInput {
+  first_name?: string;
+  last_name?: string;
+  full_name?: string;
+  date_of_birth?: string;
+}
+
+/** How a value compares. `partial` is approved; an unknown value is possible from a newer API. */
+export type ExpectedDetailsResult = 'match' | 'partial' | 'mismatch' | 'not_compared' | (string & {});
+
+export interface ExpectedDetailsField {
+  /** Null until a document has been compared. */
+  result: ExpectedDetailsResult | null;
+  /** The value you sent; null after erasure. Left out of a webhook without document data. */
+  expected?: string | null;
+  /** What the document says; null until compared and after erasure. Left out of a webhook without document data. */
+  document?: string | null;
+}
+
+/** The comparison of the expected details with the document. */
+export interface ExpectedDetails {
+  /** The worst of the fields; null until a document has been compared. */
+  result: ExpectedDetailsResult | null;
+  /** One entry for each field you sent, and no other. */
+  fields: {
+    first_name?: ExpectedDetailsField;
+    last_name?: ExpectedDetailsField;
+    full_name?: ExpectedDetailsField;
+    date_of_birth?: ExpectedDetailsField;
+  };
+}
+
+/**
  * POST /v1/verifications body (snake_case matches API).
  */
 export interface CreateVerificationPayload {
@@ -76,6 +112,12 @@ export interface CreateVerificationPayload {
    * `422 REFERENCE_NOT_SUPPORTED`, `422 REFERENCE_UNAVAILABLE` or `429 REAUTH_RATE_LIMITED`.
    */
   reference_verification_id?: string;
+  /**
+   * The name and date of birth you expect, compared with the ID document. Identity (KYC)
+   * workspaces only, and the request must be signed (the client signs every request). A refusal
+   * throws: `ValidationError` (422) with the field under `expected_details`.
+   */
+  expected_details?: ExpectedDetailsInput;
   /** @deprecated Sent by the ProofAge widget, not part of the public API. Still accepted; will be removed in a future minor release. */
   fingerprint?: string;
   /** @deprecated Sent by the ProofAge widget, not part of the public API. Still accepted; will be removed in a future minor release. */
@@ -273,7 +315,11 @@ export interface SetTestOutcomePayload {
    * (<= 1000 characters). It is not the decision `reason` code.
    */
   reason?: string | null;
-  /** Document values of your choice. Not allowed with `review`, or in a check that reads no document. */
+  /**
+   * Document values of your choice. Not allowed in a check that reads no document. With `review`
+   * it is accepted only when the verification has `expected_details` and the document would send
+   * it to review.
+   */
   document?: TestOutcomeDocument;
 }
 
@@ -382,7 +428,10 @@ export interface Verification {
   external_metadata: Record<string, unknown> | null;
   redirect_url: string | null;
   status: VerificationStatus;
-  /** A reason code on `declined` and `resubmission_requested`, otherwise null. Null is possible on every status. */
+  /**
+   * A reason code on `declined`, `resubmission_requested` and a `review` caused by expected
+   * details, otherwise null. Null is possible on every status.
+   */
   reason: Reason | null;
   duplicate_check: DuplicateCheck;
   erasure: Erasure | null;
@@ -391,11 +440,16 @@ export interface Verification {
   updated_at: string;
   /** Only on a face re-verification (created with `reference_verification_id`); absent on every other verification. */
   reauth?: Reauth;
+  /**
+   * Only on a verification created with `expected_details`, and only from `get()` and
+   * `setTestOutcome()`: not on the create response or in lists.
+   */
+  expected_details?: ExpectedDetails;
 }
 
 /** GET /v1/verifications: a page of verifications, newest first. */
 export interface VerificationList {
-  /** Each in the shape `GET /v1/verifications/{id}` returns. */
+  /** Each in the shape `GET /v1/verifications/{id}` returns, without `expected_details`. */
   data: Verification[];
   /** Pass as `cursor` for the next page; null on the last page. */
   next_cursor: string | null;
@@ -533,7 +587,10 @@ export interface WebhookPayload {
   status: VerificationStatus;
   external_id: string | null;
   external_metadata: Record<string, unknown> | null;
-  /** Always present; a reason code only on `resubmission_requested` / `declined`, otherwise null. */
+  /**
+   * Always present; a reason code on `resubmission_requested`, `declined` and a `review` caused by
+   * expected details, otherwise null.
+   */
   reason: Reason | null;
   timestamp: string;
   /**
@@ -550,6 +607,11 @@ export interface WebhookPayload {
    * never receive a re-verification; the workspace webhook URL does.
    */
   reauth?: Reauth;
+  /**
+   * Only on a verification created with `expected_details`. A delivery without document data keeps
+   * each `result` and has no `expected` or `document`.
+   */
+  expected_details?: ExpectedDetails;
   /** Only on `data.updated`: the names of the `document.fields` the correction changed (names only, no values). */
   changed_fields?: string[];
   /** Only when a duplicate face was found. */

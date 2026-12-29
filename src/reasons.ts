@@ -9,7 +9,7 @@ export type Reason = ReasonCode | (string & {});
 
 export interface ReasonInfo {
   code: ReasonCode;
-  /** `declined` ends the verification; `resubmission` asks the person to try again. */
+  /** `declined` ends the verification; `resubmission` asks the person to try again; `review` waits for your team. */
   outcome: ReasonOutcome;
   scope: ReasonScope;
 }

@@ -51,7 +51,7 @@ describe('the vendored standard', () => {
   });
 
   it('the manifest is for the standard version this SDK targets', () => {
-    expect(manifest.standard).toBe('1');
+    expect(manifest.standard).toBe('2');
   });
 
   it('manifest.json is valid against the vendored schemas/manifest.schema.json', async () => {
@@ -67,7 +67,7 @@ describe('the vendored standard', () => {
     const dest = tempDir();
     const result = sync(src, dest);
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toMatch(/^Synced standard v1: .* \(15 files\)/);
+    expect(result.stdout).toMatch(/^Synced standard v2: .* \(15 files\)/);
     for (const path of Object.keys(manifest.files)) {
       expect(sha256(join(dest, path)), path).toBe(manifest.files[path]!.sha256);
     }
@@ -98,11 +98,11 @@ describe('the vendored standard', () => {
 
   it('sync-standard refuses another version of the standard', () => {
     const src = copyOfVendored();
-    writeFileSync(join(src, 'manifest.json'), JSON.stringify({ ...manifest, standard: '2' }));
+    writeFileSync(join(src, 'manifest.json'), JSON.stringify({ ...manifest, standard: '3' }));
     const dest = tempDir();
     const result = sync(src, dest);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('v2');
+    expect(result.stderr).toContain('v3');
     expect(readdirSync(dest)).toEqual([]);
   });
 
