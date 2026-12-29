@@ -2,7 +2,7 @@
 
 Releases before this file are in the git history.
 
-## Unreleased
+## 0.24.0 - 2026-12-29
 
 Implements ProofAge SDK standard v2.
 
