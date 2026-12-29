@@ -61,11 +61,12 @@ describe('generated reasons and statuses', () => {
     expect(result.stderr).toContain('no x-proofage');
   });
 
-  it('the generator refuses an outcome it does not know', () => {
+  // The standard: an SDK never fails on an outcome it does not know, so a newer spec still generates.
+  it('the generator keeps an outcome it does not know as it is written', () => {
     const t = tempSpec((s) => (s['x-proofage'].reasons[0].outcome = 'held'));
     const result = generator(['--spec', t.spec, '--out', t.out]);
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('held');
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(t.out, 'utf8')).toContain("outcome: 'held'");
   });
 
   it('the generator refuses a duplicate reason code and a status flag that is not a boolean', () => {

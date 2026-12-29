@@ -34,16 +34,12 @@ if (!Array.isArray(facts.reasons) || !Array.isArray(facts.statuses)) {
   fail('x-proofage must hold the lists "reasons" and "statuses"');
 }
 
-const OUTCOMES = ['declined', 'resubmission', 'review'];
 const seenCodes = new Set();
 for (const reason of facts.reasons) {
   for (const key of ['code', 'outcome', 'scope']) {
     if (typeof reason?.[key] !== 'string' || reason[key] === '') {
       fail(`x-proofage reason ${JSON.stringify(reason)}: "${key}" must be a non-empty string`);
     }
-  }
-  if (!OUTCOMES.includes(reason.outcome)) {
-    fail(`x-proofage reason ${reason.code}: outcome "${reason.outcome}" is not one of ${OUTCOMES.join(', ')}`);
   }
   if (seenCodes.has(reason.code)) {
     fail(`x-proofage reason ${reason.code} is listed twice`);
