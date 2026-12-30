@@ -109,5 +109,6 @@ export type {
   WebhookSubscription,
   WebhookSubscriptionList,
   WebhookSubscriptionStatus,
+  PrivacyMode,
   WorkspaceInfo,
 } from './types.js';

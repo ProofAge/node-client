@@ -351,6 +351,9 @@ export interface CreateWebhookSubscriptionPayload {
  * are what callers should rely on.
  * ------------------------------------------------------------------------- */
 
+/** The privacy modes of a workspace. */
+export type PrivacyMode = 'private' | 'protected';
+
 /** GET /v1/workspace */
 export interface WorkspaceInfo {
   id: string;
@@ -369,6 +372,15 @@ export interface WorkspaceInfo {
   webhook_include_document_data: boolean;
   allow_expired_documents: boolean;
   allow_duplicate_accounts: boolean;
+  /**
+   * How new verifications handle personal data. It is changed in the console or through the MCP
+   * server, not through the API.
+   */
+  privacy_mode: PrivacyMode | (string & {});
+  /** Whether Private mode deletes photos, video and document data right after the decision; null in Protected mode. */
+  private_discard_media: boolean | null;
+  /** True when no device fingerprint, IP address or device data is collected; null in Protected mode. */
+  private_skip_device_signals: boolean | null;
 }
 
 /** GET /v1/consent */
@@ -435,6 +447,18 @@ export interface Verification {
   reason: Reason | null;
   duplicate_check: DuplicateCheck;
   erasure: Erasure | null;
+  /** The workspace's privacy mode when the verification was created. */
+  privacy_mode: PrivacyMode | (string & {});
+  /** Whether Private mode deletes the photos, video and document data right after the decision; null in Protected mode. */
+  private_discard_media: boolean | null;
+  /** True when no device fingerprint, IP address or device data is collected; null in Protected mode. */
+  private_skip_device_signals: boolean | null;
+  /**
+   * When Private mode finished deleting the photos, video and document data, ISO 8601, normally
+   * within a minute of the final status. Null until then, and always null in Protected mode and
+   * when `private_discard_media` is false.
+   */
+  private_data_deleted_at: string | null;
   consent_accepted_at: string | null;
   created_at: string;
   updated_at: string;
