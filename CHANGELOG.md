@@ -2,6 +2,14 @@
 
 Releases before this file are in the git history.
 
+## 0.25.0 - 2026-12-30
+
+### Added
+- `privacy_mode`, `private_discard_media` and `private_skip_device_signals` on `WorkspaceInfo` and `Verification`: the workspace's privacy settings, and the ones a verification was created with. The two options are `null` in Protected mode. New type `PrivacyMode`.
+- `private_data_deleted_at` on `Verification`: when Private mode finished deleting the photos, video and document data. It is `null` until then, and always `null` in Protected mode and when `private_discard_media` is `false`.
+
+The fields are required in the types, as the API always sends them: add them where your tests build a `WorkspaceInfo` or a `Verification` by hand.
+
 ## 0.24.0 - 2026-12-29
 
 Implements ProofAge SDK standard v2.
