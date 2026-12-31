@@ -1,6 +1,6 @@
 # ProofAge Node Client — API contract for agents
 
-Implements ProofAge SDK standard v2 (https://github.com/ProofAge/sdk-standard/tree/v2). Nothing of the standard's SHOULD list is skipped: `verifications().listAll()` is the auto-pagination iterator and `webhookHandler()` is the framework helper that verifies webhooks.
+Implements ProofAge SDK standard v3 (https://github.com/ProofAge/sdk-standard/tree/v3). Nothing of the standard's SHOULD list is skipped: `verifications().listAll()` is the auto-pagination iterator and `webhookHandler()` is the framework helper that verifies webhooks.
 
 This package wraps the ProofAge v1 HTTP API. Methods on `client.workspace()`,
 `client.verifications(id)` and `client.webhookSubscriptions()` return decoded JSON, typed by the interfaces in `src/types.ts`
@@ -283,8 +283,8 @@ ProofAge retries a delivery your endpoint did not accept, and signs every retry 
 `handleWebhook(request, { maxBodyBytes })` and `webhookHandler(fn, { maxBodyBytes })` refuse a body
 over `maxBodyBytes` (default 1 MiB, `DEFAULT_WEBHOOK_MAX_BODY_BYTES`) before any hashing, without
 reading past the limit: `error` starts with `PAYLOAD_TOO_LARGE:` and `webhookHandler` answers 413.
-`verifyWebhookSignature` does not cap the body it is given; its fallback to the JSON re-encoding of
-the body runs only for bodies up to 128 KiB (UTF-8 bytes). The body
+`verifyWebhookSignature` does not cap the body it is given. The signature covers the raw bytes only: a
+body that a proxy or framework re-serialised is `INVALID_SIGNATURE`. The body
 is typed as `WebhookPayload`:
 
 ```

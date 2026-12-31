@@ -44,34 +44,8 @@ function signaturesMatch(signature: string, expected: string): boolean {
 export const DEFAULT_WEBHOOK_MAX_BODY_BYTES = 1024 * 1024;
 
 /**
- * A body larger than this (in UTF-8 bytes) is checked against its raw bytes only, never re-encoded:
- * the re-encoding fallback parses input that is not authenticated yet.
- */
-const CANONICAL_FALLBACK_MAX_BYTES = 128 * 1024;
-
-function fitsCanonicalFallback(payload: string): boolean {
-  // A UTF-8 encoding is never shorter than the string's UTF-16 length, so a longer string is over
-  // the limit without encoding it.
-  if (payload.length > CANONICAL_FALLBACK_MAX_BYTES) {
-    return false;
-  }
-  return new TextEncoder().encode(payload).byteLength <= CANONICAL_FALLBACK_MAX_BYTES;
-}
-
-function canonicalizeJsonPayload(payload: string): string | null {
-  if (payload === '' || !fitsCanonicalFallback(payload)) {
-    return null;
-  }
-
-  try {
-    return JSON.stringify(JSON.parse(payload));
-  } catch {
-    return null;
-  }
-}
-
-/**
  * Verify ProofAge webhook HMAC (same algorithm as Laravel `WebhookSignatureVerifier` + middleware checks).
+ * The signature covers the raw body only: a re-serialised copy of the same JSON is refused.
  * Keys and tolerance resolve from process.env when not provided — same env names as Laravel package.
  */
 export function verifyWebhookSignature(input: VerifyWebhookSignatureInput): void {
@@ -124,21 +98,9 @@ export function verifyWebhookSignature(input: VerifyWebhookSignatureInput): void
 
   const expected = generateExpectedSignature(rawBody, ts, secretKey);
 
-  if (signaturesMatch(signature, expected)) {
-    return;
+  if (!signaturesMatch(signature, expected)) {
+    throwErr('INVALID_SIGNATURE', 'HMAC signature is invalid');
   }
-
-  const canonicalBody = canonicalizeJsonPayload(rawBody);
-
-  if (
-    canonicalBody !== null
-    && canonicalBody !== rawBody
-    && signaturesMatch(signature, generateExpectedSignature(canonicalBody, ts, secretKey))
-  ) {
-    return;
-  }
-
-  throwErr('INVALID_SIGNATURE', 'HMAC signature is invalid');
 }
 
 export interface HandleWebhookOptions {

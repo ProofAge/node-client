@@ -41,7 +41,7 @@ describe('verifyWebhookSignature', () => {
     ).not.toThrow();
   });
 
-  it('accepts equivalent JSON with unicode escaping', () => {
+  it('refuses equivalent JSON with unicode escaping', () => {
     const payload = {
       verification_id: 'ver-escaped-unicode',
       status: 'approved',
@@ -68,7 +68,30 @@ describe('verifyWebhookSignature', () => {
         apiKey,
         tolerance: 300,
       }),
-    ).not.toThrow();
+    ).toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+  });
+
+  it('refuses a body with a duplicated key that parses to the signed one', () => {
+    const signed = '{"verification_id":"v1","status":"pending"}';
+    const altered = '{"verification_id":"v1","status":"approved","status":"pending"}';
+    const ts = Math.floor(Date.now() / 1000);
+    const signature = generateWebhookSignature(JSON.parse(signed) as Record<string, unknown>, secretKey, ts);
+    const verify = (rawBody: string) => () => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey });
+
+    expect(JSON.stringify(JSON.parse(altered))).toBe(signed);
+    expect(verify(signed)).not.toThrow();
+    expect(verify(altered)).toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+  });
+
+  it('never parses a body whose signature does not match', () => {
+    const parse = vi.spyOn(JSON, 'parse');
+    try {
+      expect(() => verifyWebhookSignature({ rawBody: '{ "a": 1 }', signature: '0'.repeat(64), timestamp: Math.floor(Date.now() / 1000), authClient: apiKey, secretKey, apiKey }))
+        .toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
+      expect(parse).not.toHaveBeenCalled();
+    } finally {
+      parse.mockRestore();
+    }
   });
 
   it('accepts string timestamp', () => {
@@ -529,14 +552,6 @@ describe('webhook size limits', () => {
   const secretKey = 'sk_test_12345678901234567890123456789012345678901234567890';
   const apiKey = 'pk_test_12345678901234567890123456789012345678901234567890';
 
-  /** A body whose raw bytes differ from JSON.stringify(JSON.parse(body)), signed over that re-encoding. */
-  function reencodedBody(fillerChars: number): { rawBody: string; signature: string; ts: number } {
-    const rawBody = `{"verification_id":"v1","status":"approved","note":"\\u00e9${'x'.repeat(fillerChars)}"}`;
-    const ts = Math.floor(Date.now() / 1000);
-    const signature = generateWebhookSignature(JSON.parse(rawBody) as Record<string, unknown>, secretKey, ts);
-    return { rawBody, signature, ts };
-  }
-
   function signedRequest(rawBody: string, headers: Record<string, string> = {}): Request {
     const ts = Math.floor(Date.now() / 1000);
     const signature = generateWebhookSignature(JSON.parse(rawBody) as Record<string, unknown>, secretKey, ts);
@@ -546,33 +561,6 @@ describe('webhook size limits', () => {
       body: rawBody,
     });
   }
-
-  it('still accepts a re-encoded body up to 128 KiB', () => {
-    const { rawBody, signature, ts } = reencodedBody(1000);
-    expect(() => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey })).not.toThrow();
-  });
-
-  it('checks a body over 128 KiB against its raw bytes only, never re-encoding it', () => {
-    const { rawBody, signature, ts } = reencodedBody(128 * 1024);
-    const parse = vi.spyOn(JSON, 'parse');
-    try {
-      expect(() => verifyWebhookSignature({ rawBody, signature, timestamp: ts, authClient: apiKey, secretKey, apiKey }))
-        .toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
-      expect(parse).not.toHaveBeenCalled();
-    } finally {
-      parse.mockRestore();
-    }
-  });
-
-  it('counts the 128 KiB in UTF-8 bytes, not in characters', () => {
-    // 50 000 three-byte characters: under 128 Ki characters, over 128 KiB.
-    const { rawBody, signature, ts } = reencodedBody(0);
-    const wide = rawBody.replace('"}', `${'€'.repeat(50_000)}"}`);
-    const wideSignature = generateWebhookSignature(JSON.parse(wide) as Record<string, unknown>, secretKey, ts);
-    expect(signature).not.toBe(wideSignature);
-    expect(() => verifyWebhookSignature({ rawBody: wide, signature: wideSignature, timestamp: ts, authClient: apiKey, secretKey, apiKey }))
-      .toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
-  });
 
   it('accepts a raw-signed body over 128 KiB', () => {
     const rawBody = JSON.stringify({ verification_id: 'v1', status: 'approved', note: 'x'.repeat(200 * 1024) });

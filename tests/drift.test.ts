@@ -42,15 +42,15 @@ describe('check-drift', () => {
     writeFileSync(join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
     const result = drift({ PROOFAGE_OPENAPI_SRC: spec, PROOFAGE_STANDARD_SRC: dir });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('differs from sdk-standard v2');
+    expect(result.stderr).toContain('differs from sdk-standard v3');
   });
 
   it('fails when a newer standard is out', () => {
     const dir = tempDir();
-    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ standard: '3', files: {} }));
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify({ standard: '4', files: {} }));
     const result = drift({ PROOFAGE_OPENAPI_SRC: spec, PROOFAGE_STANDARD_SRC: dir });
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain('v3 is out');
+    expect(result.stderr).toContain('v4 is out');
   });
 
   it('picks the highest released tag, numerically', async () => {

@@ -69,6 +69,6 @@ export function runHmacWebhook(v: Vector, file: { secret: string }): void {
     });
   expect(() => verify(v.expected)).not.toThrow();
   if (v.expected_canonical !== undefined) {
-    expect(() => verify(v.expected_canonical!)).not.toThrow();
+    expect(() => verify(v.expected_canonical!)).toThrow(expect.objectContaining({ code: 'INVALID_SIGNATURE' }));
   }
 }

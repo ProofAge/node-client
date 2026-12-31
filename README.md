@@ -4,7 +4,7 @@
 
 A Node.js client for the [ProofAge](https://proofage.net) API with **HMAC request signing** and **webhook signature verification**.
 
-Implements ProofAge SDK standard v2 ([sdk-standard](https://github.com/ProofAge/sdk-standard/tree/v2)).
+Implements ProofAge SDK standard v3 ([sdk-standard](https://github.com/ProofAge/sdk-standard/tree/v3)).
 
 ## About ProofAge
 
@@ -435,9 +435,8 @@ verifyWebhookSignature({
 const payload = JSON.parse(rawBody);
 ```
 
-`verifyWebhookSignature()` checks the raw body first. If that fails, it also accepts a signature
-over the body's JSON re-encoding (a proxy or framework that re-serialised the JSON), but only for
-bodies up to 128 KiB; a larger body is checked against its raw bytes only. It does not limit the
+`verifyWebhookSignature()` checks the raw body only. A body that a proxy or framework parsed and
+re-serialised is refused as `INVALID_SIGNATURE`, so pass the bytes you received. It does not limit the
 body you pass: cap it where you read it (`handleWebhook()` and `webhookHandler()` do).
 
 ### verifyWebhook

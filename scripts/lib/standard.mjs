@@ -7,7 +7,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const STANDARD_VERSION = '2';
+export const STANDARD_VERSION = '3';
 export const STANDARD_REPO = 'https://github.com/ProofAge/sdk-standard';
 export const STANDARD_RAW = 'https://raw.githubusercontent.com/ProofAge/sdk-standard';
 export const SPEC_URL = 'https://docs.proofage.net/openapi.json';

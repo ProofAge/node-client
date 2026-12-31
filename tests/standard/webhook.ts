@@ -16,7 +16,6 @@ interface VerifyCase {
   body: string;
   expect: {
     valid: boolean;
-    via?: 'raw' | 'canonical';
     code?: string;
     event?: { verification_id: string; event: string; status: string; reason: string | null; delivery_id: string | null };
     unknown?: Array<'event' | 'status' | 'reason'>;
