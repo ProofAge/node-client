@@ -435,7 +435,7 @@ verifyWebhookSignature({
 const payload = JSON.parse(rawBody);
 ```
 
-`verifyWebhookSignature()` checks the raw body only. A body that a proxy or framework parsed and
+`verifyWebhookSignature()` checks the signature against the raw body only. A body that a proxy or framework parsed and
 re-serialised is refused as `INVALID_SIGNATURE`, so pass the bytes you received. It does not limit the
 body you pass: cap it where you read it (`handleWebhook()` and `webhookHandler()` do).
 
